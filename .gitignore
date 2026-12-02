@@ -1,0 +1,23 @@
+/target
+**/target/
+Cargo.lock.bak
+
+# Local-only build overrides (SQLX_OFFLINE, Luminate path patches) live in-repo
+# only when committed deliberately; ad-hoc overrides stay outside.
+.cargo/config.local.toml
+
+# Runtime data of the launcher checkout (created at run time)
+/.launcher-data/
+*.log
+*.raw
+
+# Editor / tool noise
+.vscode/
+.idea/
+.DS_Store
+**/__pycache__/
+*.pyc
+
+# Sqlx offline metadata must be committed; generated local dumps must not
+/core/.sqlx.local/
+.sqlx.local/
