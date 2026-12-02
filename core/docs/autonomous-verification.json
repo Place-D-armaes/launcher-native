@@ -1,0 +1,78 @@
+{
+  "date": "2026-11-30",
+  "code_commit": "2776647",
+  "gui_commit": "a7ad775",
+  "linux": {
+    "status": "pass",
+    "scope": "native-core",
+    "evidence": "target/sandbox-delivered-linux/report.json",
+    "checks": [
+      {
+        "name": "fmt",
+        "status": "pass"
+      },
+      {
+        "name": "check",
+        "status": "pass"
+      },
+      {
+        "name": "test",
+        "status": "pass"
+      },
+      {
+        "name": "build",
+        "status": "pass"
+      },
+      {
+        "name": "clippy",
+        "status": "pass"
+      }
+    ],
+    "library_passed": 755,
+    "other_passed": 30,
+    "ignored": 5,
+    "runner_tests_passed": 8,
+    "lock_unchanged": true
+  },
+  "windows_gnu": {
+    "status": "pass",
+    "scope": "cross-compile-only",
+    "evidence": "target/sandbox-delivered-windows/report.json",
+    "checks": [
+      {
+        "name": "fmt",
+        "status": "pass"
+      },
+      {
+        "name": "check",
+        "status": "pass"
+      },
+      {
+        "name": "test-compile",
+        "status": "pass"
+      },
+      {
+        "name": "build",
+        "status": "pass"
+      },
+      {
+        "name": "clippy",
+        "status": "pass"
+      }
+    ],
+    "lock_unchanged": true
+  },
+  "gui": {
+    "tests_passed": 241,
+    "ignored": 7,
+    "build": "pass",
+    "note": "unchanged since 2026-11-28 checkpoint; public core API unchanged"
+  },
+  "native_windows": "pending",
+  "native_macos": "pending",
+  "original_macos_3c9cb27_verify_files_failure": "requires native retest; not declared resolved",
+  "remaining_code_contracts": [
+    "macOS descendants outside process group (compatible mode selected by user)"
+  ],
+  "user_protected_hashes_unchanged": true
+}

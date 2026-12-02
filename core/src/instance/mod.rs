@@ -1,0 +1,22 @@
+mod activity;
+pub mod content;
+pub(crate) mod download;
+pub mod error;
+pub mod event;
+pub(crate) mod init;
+pub(crate) mod install_jobs;
+pub mod launch;
+pub mod model;
+pub(crate) mod mods;
+pub mod options;
+pub(crate) mod paths;
+pub(crate) mod prepare;
+pub(crate) mod registry;
+pub mod rules;
+pub mod running;
+pub mod scan;
+pub mod service;
+pub mod settings;
+pub(crate) mod storage;
+
+use crate::instance::error::Result;

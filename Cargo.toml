@@ -1,0 +1,5 @@
+[workspace]
+resolver = "2"
+members = ["core"]
+
+# `app` joins the workspace when the launcher application crate is scaffolded.

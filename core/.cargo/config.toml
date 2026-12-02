@@ -1,0 +1,7 @@
+[env]
+# The core keeps checked-in `.sqlx` query metadata, so builds and tests do not
+# need a development database. See core/README.md.
+SQLX_OFFLINE = "true"
+
+[target.x86_64-pc-windows-gnu]
+runner = "/usr/bin/wine"
