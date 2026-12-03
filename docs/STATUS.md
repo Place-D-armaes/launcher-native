@@ -1,7 +1,8 @@
 # STATUS — журнал автономной разработки
 
-Обновляется координатором. Итоговые решения: `docs/DECISIONS.md`, этапы: `docs/ROADMAP.md`,
-контракт API: `docs/API_SPEC.md`, дизайн расширения ядра: `docs/CORE_EXTENSION_DESIGN.md`.
+Обновляется только координатором (исполнители `docs/` не правят). Решения: `docs/DECISIONS.md`,
+этапы: `docs/ROADMAP.md`, контракт API: `docs/API_SPEC.md`, дизайн расширения ядра:
+`docs/CORE_EXTENSION_DESIGN.md` (§I обязателен), сборка: `docs/BUILD.md`, карта ядра: `docs/CORE_MAP.md`.
 
 Ворота каждого коммита: `cargo fmt --check`, `cargo check --locked --all-targets`, `cargo test --locked --workspace`.
 
@@ -12,46 +13,58 @@
 | `07ef632` | API-спека проекта и зафиксированные решения |
 | `735c071` | Вендоринг ядра (`core/`, upstream `6938d1c`, ветка `feat/content-browser`, включая незакоммиченные правки), workspace, `Cargo.lock`, `SQLX_OFFLINE` |
 | `052513f` | Роадмап по этапам |
-| `1d4205e` | Карта ядра (`CORE_MAP.md`) + проверенные заметки (`CORE_NOTES.md`) |
-| `31a003e` | Дизайн расширения ядра + решения координатора (§I) |
-| `3aeb44f` | `utils::secret::SecretString` — значение токена без возможности утечки в `Debug`/`Display`/serde |
-| `ff8e26e` | `Downloadable::hash_algorithm()` — SHA-256 в download-слое без изменения SHA-1 поведения существующих объектов |
-| `958b3f8` | `account/`: профили, состояния сессии с таблицей легальных переходов, `CredentialVault` + `KeyringVault` (keyring 3.6.3, platform-conditional features) |
-| `956b9ee` | шаг §G 4: `AccountService` + `DbAccountStore` + `AccountRegistry` + `AccountEvent`, миграция `0017_accounts.sql`, 6 новых `.sqlx` JSON |
-| `2e8b5ae` | шаг §G 5: `account::provider` (порт `IdentityProvider`) + `account/lifecycle.rs` (`RefreshCoordinator`, single-flight, один retry) |
+| `1d4205e` | Карта ядра + проверенные заметки о нём |
+| `31a003e` | Дизайн расширения ядра + решения координатора |
+| `3aeb44f` | `utils::secret::SecretString` — токен, не отображаемый в `Debug`/`Display`/serde, с `compile_fail`-запретами |
+| `ff8e26e` | `Downloadable::hash_algorithm()` — SHA-256 в download-слое при сохранном SHA-1 поведении существующих объектов |
+| `958b3f8` | `account/`: модели, таблица легальных переходов сессии, `CredentialVault` + `KeyringVault` + `MemoryVault` |
+| `956b9ee` | `AccountService`, `DbAccountStore`, `AccountRegistry`, `AccountEvent`, миграция `0017_accounts.sql`, 6 новых `.sqlx` |
+| `2e8b5ae` | `account::provider` (порт `IdentityProvider`) + `RefreshCoordinator` (single-flight, один retry по `Retry-After`) |
+| `847b049` | Keyring: идентичность записи `"{kind}:{account}"` в default-коллекции (см. «Что выяснилось») |
+| `b45ebc9` | `build/`: `BuildKey`/`BuildPath`/`BuildFile`/`CleanupRule`/`BuildManifest` с `validate()` и `revision()`, канонические байты, `Unverified`/`Ed25519Verifier`, type-state `VerifiedManifest`, `ManifestProvider`, `Config.manifest_verification` |
+| `f73572a` | `0018_build_installations.sql` + приватный `DbBuildStore`, 11 новых `.sqlx`-метаданных без шума в существующих |
+| `b5313e4` | Компилированный вывод вынесен на scratch-диск, тонкий dev-профиль, `docs/BUILD.md` |
 
-Базовые тесты: 850 unit (lib) + 2 (main) + 6 интеграционных (`cli_bootstrap`, `public_api`) +
-33 doctests, 0 падений, 6 `#[ignore]`. Предупреждение `unused import: ffi::OsStr` в
-`core/src/utils/files/placement.rs` — из вендоренного бейслайна, не наша правка.
+## Текущее состояние ворот
+
+879 lib-тестов (6 `#[ignore]`) + 2 + 1 + 5 интеграционных + 33 doctests, 0 падений.
+Известные шумы, не наши: предупреждение `unused import: ffi::OsStr` в
+`core/src/utils/files/placement.rs` (вендоренный бейслайн) и 2–3 флэка в
+`utils::files::concurrency_observation` (падают и на чистом checkout).
 
 ## В работе
 
-- Шаги §G 6+: `build/` (манифест сборки, ревизия, синхронизация, strict-папки), затем
-  `LaunchIdentity` в `instance/launch/resolved.rs` и `Arc<dyn LaunchGate>`, затемcompat-тесты
-  `tests/public_api.rs` (`compat_*`, отказ после `shutdown()` → `TaskError`).
-- Keyring-smoke (`account::vault::vault_tests`, `#[ignore]`): `probe()` отвечает, `store()` на этом
-  хосте не отвечает за 20 с (подсказки Secret Service нет) — тест ограничен по времени, не виснет.
+- Шаг §G 8: `BuildService`, `build/cleanup.rs` (strict-очистка), `build/sync.rs` (SHA-256 сверка +
+  докачка через существующий `Syncer`), `instance/launch/gate.rs` (`LaunchGate`, `AllowAllGate`),
+  `OperationSubject::BuildSync`, стадии `CleanupFiles`/`DownloadBuild`, `BuildEvent` на шине.
+- Далее: §G 9 `LaunchIdentity`, §G 10 provision managed-сборок, compat-тесты `tests/public_api.rs`,
+  затем приложение `app/` на Iced + Luminate и mock-бэкенд по `API_SPEC.md`.
 
-## Ключевые решения дизайна (детали — §I в `CORE_EXTENSION_DESIGN.md`)
+## Что выяснилось по пути
 
-- В ядро не попадают URL, JSON-имена и DTO проекта: ядро даёт формы (`AccountProfile`, `BuildManifest`,
-  `LaunchIdentity`) и механизмы; адаптеры протокола живут в приложении.
-- `core/src/build/` (не `modpack/`): `BuildManifest` + `BuildRevision` = SHA-256 канонических байт,
-  type-state `VerifiedManifest` (только через `ManifestVerifier`), строгая очистка strict-папок,
-  докачка только несовпадающих файлов через существующий `Syncer`.
-- Идентичность запуска: `LaunchIdentity` (`offline` / `ticket`) заменяет зашитые
-  `auth_player_name="Player"` / `offline_uuid("Player")` в `instance/launch/resolved.rs`;
-  `launch(id)` сохраняет оффлайн-семантику; legacy 1.7.10 получает `--server`/`--port`,
-  современные манифесты — `${quickPlayMultiplayer}`.
-- Managed-сборки = таблица-ассоциация `build_installations` (`ON DELETE RESTRICT`, `build_key UNIQUE`);
-  запрет удаления/дублирования enforced через SQLite, ветвлений «типа лаунчера» в ядре нет.
-- `Arc<dyn LaunchGate>` (fail closed) делает частично синхронизированную сборку незапускаемой.
-- Совместимость с унифицированным лаунчером обеспечивается тестами `tests/public_api.rs`, а не намерениями.
+- **Keyring (требование «refreshToken только в защищённом хранилище ОС»).** На Secret Service
+  keyring-*target* — имя **коллекции**, а не поле учётной записи: запись с target `refresh-token`
+  вызывала `CreateCollection` → gnome-keyring поднимал GUI-промпт пароля новой ключницы и не отвечал
+  никогда (доказательство: `dbus-monitor` — `CreateCollection` → `BeginPrompting`; замеры 35–95 мс на
+  default-коллекции против бесконечного ожидания на именованной). Теперь идентичность записи —
+  `"{kind}:{account}"` в default-коллекции; это заодно корректно разделяет аккаунты на Windows, где
+  target был бы единственной идентичностью. Живой round-trip подтверждён (`-- --ignored`, 0.25 с).
+  Бэкенд `sync-secret-service` отклонён: он тянет C-зависимость `libdbus-sys` и ведёт себя идентично.
+- **Диск.** Раздел с репозиторием был заполнен до 99 % (1.6 ГБ свободно), `target/` вырос до 17 ГБ.
+  Вывод переведён в `/tmp/opencode/target` (`build.target-dir`), dev-профиль — `line-tables-only`,
+  `incremental = false`: 2.0 ГБ вместо 17 ГБ, полная пересборка с тестами ~55 с. Свободно на `/` — 18 ГБ.
+- **Ed25519.** Единственная новая крипто-зависимость — `ed25519-dalek 2.2.0`
+  (`default-features = false, features = ["std"]`); дерево pure-Rust, `ring`/`openssl`/`libdbus-sys`
+  в нём отсутствует.
+- **sqlx.** Новые compile-time макросы требуют `cargo sqlx prepare --workspace` на чистой БД в
+  `/tmp/opencode`; существующие метаданные остаются байт-идентичными.
+- **Manifest-shape.** `manifest_sha256` в хранении состояния — digest исходного документа, который ядро
+  вывести из нормализованной модели не может, поэтому его передаёт вызывающий (приложение, у которого
+  есть исходные байты ответа). Ядро хранит и свой `manifest_document_sha256` для сверки.
 
-## Окружение (проверено)
+## Правила для исполнителей (субагентов)
 
-- `cargo 1.98.1`, `rustc 1.98.1`, `rustfmt 1.9.0`, `clippy 0.1.98`, `cargo-sqlx` установлен.
-- Сеть и crates.io доступны (403 без User-Agent — это не блокировка).
-- Keyring реально доступен: `gnome-keyring-daemon --components=secrets`, сессионный dbus, `libsecret-1`.
-- Бэкенд `95.31.3.201` из спеки недоступен → интеграционные тесты строятся на моке по `API_SPEC.md`.
-- Свободно на разделе: ~19 ГБ.
+- `docs/` правит только координатор.
+- `git add` только явными путями; коммиты без подписей и без метастрок; сообщения выдаёт координатор.
+- Не переопределять `CARGO_TARGET_DIR` и не запускать `cargo clean` (конфиг уже настроен).
+- Флэки `concurrency_observation` не «чинить» без отдельной задачи.
