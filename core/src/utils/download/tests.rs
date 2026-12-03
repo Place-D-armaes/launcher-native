@@ -30,8 +30,41 @@ impl Downloadable for TestObj {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Sha256Obj {
+    name: String,
+    hash: String,
+    url: String,
+}
+
+impl Downloadable for Sha256Obj {
+    fn get_name(&self) -> &String {
+        &self.name
+    }
+
+    fn get_hash(&self) -> &String {
+        &self.hash
+    }
+
+    fn get_url(&self) -> &String {
+        &self.url
+    }
+
+    fn hash_algorithm(&self) -> HashAlgorithm {
+        HashAlgorithm::Sha256
+    }
+}
+
 fn sha1_hex(body: &[u8]) -> String {
     let mut hasher = Sha1::new();
+    hasher.update(body);
+    format!("{:x}", hasher.finalize())
+}
+
+fn sha256_hex(body: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+
+    let mut hasher = Sha256::new();
     hasher.update(body);
     format!("{:x}", hasher.finalize())
 }
@@ -57,6 +90,17 @@ impl Fixture {
                 url,
                 hash,
             },
+            Arc::new(BufferPool::new(1, DEFAULT_BUFFER_SIZE).unwrap()),
+        )
+    }
+
+    fn download_as<T>(&self, object: T) -> Download<T>
+    where
+        T: Downloadable + Send + Sync + 'static,
+    {
+        Download::new(
+            self.dir.join("file.bin"),
+            object,
             Arc::new(BufferPool::new(1, DEFAULT_BUFFER_SIZE).unwrap()),
         )
     }
@@ -173,6 +217,116 @@ async fn overwrites_a_corrupted_existing_file() {
     assert!(res.is_ok());
     assert_eq!(fs::read(fx.dir.join("file.bin")).await.unwrap(), body);
     assert_eq!(entries(&fx.dir).await, vec!["file.bin"]);
+}
+
+#[test]
+fn existing_downloadables_keep_their_sha1_default() {
+    let artifact = TestObj {
+        name: "test".into(),
+        hash: "ab".repeat(20),
+        url: "https://example.invalid/file.bin".into(),
+    };
+    assert_eq!(artifact.hash_algorithm(), HashAlgorithm::Sha1);
+
+    let manifest = serde_json::json!({
+        "hash": "cd".repeat(20),
+        "name": "logging.jar",
+        "path": "com/mojang/logging/1.0/logging.jar",
+        "url": "https://example.invalid/com/mojang/logging/1.0/logging.jar",
+        "native": false,
+    });
+    let lib: crate::instance::download::libs::LibInfo = serde_json::from_value(manifest).unwrap();
+    assert_eq!(lib.hash_algorithm(), HashAlgorithm::Sha1);
+}
+
+#[async_std::test]
+async fn sha256_downloadable_verifies_the_bytes_it_declares() {
+    let server = MockServer::start_async().await;
+    let body = b"provider-declared payload";
+
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/build.jar");
+            then.status(200).body(body);
+        })
+        .await;
+
+    let fx = Fixture::new();
+    let res = fx
+        .download_as(Sha256Obj {
+            name: "build.jar".into(),
+            hash: sha256_hex(body),
+            url: server.url("/build.jar"),
+        })
+        .download_with_checksum()
+        .await;
+
+    assert!(res.is_ok(), "declared digest must match: {res:?}");
+    assert_eq!(fs::read(fx.dir.join("file.bin")).await.unwrap(), body);
+    assert_eq!(entries(&fx.dir).await, vec!["file.bin"]);
+}
+
+#[async_std::test]
+async fn tampered_bytes_fail_a_sha256_checksum_and_leave_nothing_behind() {
+    let server = MockServer::start_async().await;
+
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/build.jar");
+            then.status(200).body(b"bytes someone replaced");
+        })
+        .await;
+
+    let fx = Fixture::new();
+    let res = fx
+        .download_as(Sha256Obj {
+            name: "build.jar".into(),
+            hash: sha256_hex(b"the bytes the manifest described"),
+            url: server.url("/build.jar"),
+        })
+        .download_with_checksum()
+        .await;
+
+    assert!(matches!(res, Err(DownloadError::ChecksumMismatch { .. })));
+    assert!(entries(&fx.dir).await.is_empty());
+}
+
+#[async_std::test]
+async fn each_declared_algorithm_rejects_the_other_digest() {
+    let server = MockServer::start_async().await;
+    let body = b"payload shared by both probes";
+
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/both.jar");
+            then.status(200).body(body);
+        })
+        .await;
+
+    let sha1_url = server.url("/both.jar");
+    let sha256_url = server.url("/both.jar");
+
+    let as_sha1 = Fixture::new()
+        .download(sha1_url, sha256_hex(body))
+        .download_with_checksum()
+        .await;
+    assert!(matches!(
+        as_sha1,
+        Err(DownloadError::ChecksumMismatch { .. })
+    ));
+
+    let as_sha256 = Fixture::new()
+        .download_as(Sha256Obj {
+            name: "both.jar".into(),
+            hash: sha1_hex(body),
+            url: sha256_url,
+        })
+        .download_with_checksum()
+        .await;
+    assert!(matches!(
+        as_sha256,
+        Err(DownloadError::ChecksumMismatch { .. })
+    ));
 }
 
 #[async_std::test]

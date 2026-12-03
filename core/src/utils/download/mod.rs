@@ -11,6 +11,7 @@ use async_std::task;
 #[cfg(test)]
 use sha1::Digest;
 use sha1::Sha1;
+use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::utils::download::buffer::BufferPool;
@@ -126,10 +127,25 @@ pub struct Download<T: Downloadable> {
     buffers_pool: Arc<BufferPool>,
 }
 
+/// Digest an object declares for the bytes it names. Every existing
+/// downloadable declares SHA-1; a provider-supplied manifest can declare
+/// SHA-256 without a second download path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HashAlgorithm {
+    Sha1,
+    Sha256,
+}
+
 pub trait Downloadable {
     fn get_name(&self) -> &String;
     fn get_hash(&self) -> &String;
     fn get_url(&self) -> &String;
+
+    /// Algorithm `get_hash` names. The default keeps every existing
+    /// downloadable on the SHA-1 path it has always used.
+    fn hash_algorithm(&self) -> HashAlgorithm {
+        HashAlgorithm::Sha1
+    }
 
     fn expected_size(&self) -> Option<u64> {
         None
@@ -224,14 +240,24 @@ impl<T: Downloadable + Send + Sync + 'static> Download<T> {
             .map(stream::Length::Exact)
             .unwrap_or(stream::Length::UpTo(MAX_ASSET_BYTES));
         let mut guard = cancel.run(buffers_pool.acquire()).await?;
-        let actual = stream::Stream {
+        let stream = stream::Stream {
             url: url.as_str(),
             destination: temp_path,
             length,
             cancel,
-        }
-        .copy::<Sha1>(&mut response, file, guard.as_mut_slice(), |_| {})
-        .await?;
+        };
+        let actual = match object.hash_algorithm() {
+            HashAlgorithm::Sha1 => {
+                stream
+                    .copy::<Sha1>(&mut response, file, guard.as_mut_slice(), |_| {})
+                    .await?
+            }
+            HashAlgorithm::Sha256 => {
+                stream
+                    .copy::<Sha256>(&mut response, file, guard.as_mut_slice(), |_| {})
+                    .await?
+            }
+        };
         let expected = object.get_hash().to_lowercase();
 
         if actual != expected {
