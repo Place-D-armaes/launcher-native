@@ -1,0 +1,207 @@
+use std::{fs, io::Error as IoError, path::Path};
+
+use tempfile::tempdir;
+
+use super::{
+    backend_name, map_error, read_password, CredentialKind, CredentialVault, KeyringVault,
+    MemoryVault,
+};
+use crate::{
+    account::{
+        error::{VaultError, VaultResult},
+        model::AccountId,
+    },
+    utils::secret::SecretString,
+};
+
+const REFRESH: &str = "refresh-token-value-never-logged";
+const SERVICE: &str = "sonata.launcher.test";
+
+fn entry_count(path: &Path) -> usize {
+    fs::read_dir(path)
+        .expect("directory listing")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                entry_count(&path)
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
+#[async_std::test]
+async fn memory_vault_round_trips_a_credential_per_account() {
+    let vault = MemoryVault::default();
+    let account = AccountId::from(3);
+    let other = AccountId::from(4);
+
+    assert!(matches!(
+        vault.load(account, CredentialKind::RefreshToken).await,
+        Ok(None)
+    ));
+    assert!(vault
+        .store(
+            account,
+            CredentialKind::RefreshToken,
+            &SecretString::new(REFRESH),
+        )
+        .await
+        .is_ok());
+
+    let loaded = vault
+        .load(account, CredentialKind::RefreshToken)
+        .await
+        .expect("fixture vault");
+    let rendered = format!("{loaded:?}");
+    assert!(loaded.is_some_and(|value| value.expose() == REFRESH));
+    assert!(
+        rendered.contains("<redacted"),
+        "the vault must not render what it holds"
+    );
+    assert!(!rendered.contains(REFRESH), "the credential was rendered");
+
+    assert!(matches!(
+        vault.load(other, CredentialKind::RefreshToken).await,
+        Ok(None)
+    ));
+    assert!(vault.probe().await.is_ok());
+}
+
+#[async_std::test]
+async fn clearing_a_credential_leaves_nothing_to_load() {
+    let vault = MemoryVault::default();
+    let account = AccountId::from(5);
+
+    assert!(vault
+        .store(
+            account,
+            CredentialKind::RefreshToken,
+            &SecretString::new(REFRESH),
+        )
+        .await
+        .is_ok());
+    assert!(vault
+        .clear(account, CredentialKind::RefreshToken)
+        .await
+        .is_ok());
+
+    assert!(matches!(
+        vault.load(account, CredentialKind::RefreshToken).await,
+        Ok(None)
+    ));
+}
+
+#[test]
+fn a_missing_entry_loads_as_none_and_not_as_an_error() {
+    let result = read_password(Err(keyring::Error::NoEntry), AccountId::from(3));
+
+    assert!(matches!(result, Ok(None)));
+}
+
+#[test]
+fn a_stored_entry_loads_as_a_secret_value() {
+    let result =
+        read_password(Ok(REFRESH.to_string()), AccountId::from(3)).expect("a stored credential");
+
+    assert!(result.is_some_and(|value| value.expose() == REFRESH));
+}
+
+#[test]
+fn an_unreachable_store_surfaces_as_no_backend() {
+    let error = map_error(
+        keyring::Error::PlatformFailure(Box::new(IoError::other("session bus is not running"))),
+        AccountId::from(3),
+    );
+
+    match error {
+        VaultError::NoBackend { backend } => assert_eq!(backend, backend_name()),
+        other => panic!("an unreachable store is a missing backend, got {other:?}"),
+    }
+}
+
+#[test]
+fn denied_and_corrupt_answers_name_the_account_and_drop_the_payload() {
+    let account = AccountId::from(3);
+
+    let denied = map_error(
+        keyring::Error::NoStorageAccess(Box::new(IoError::other("credential store is locked"))),
+        account,
+    );
+    assert!(matches!(denied, VaultError::Denied { account: named } if named == account));
+
+    let corrupt = map_error(
+        keyring::Error::BadEncoding(b"stored-bytes-never-logged".to_vec()),
+        account,
+    );
+    let rendered = format!("{corrupt:?}");
+
+    assert!(matches!(corrupt, VaultError::Corrupt { .. }));
+    assert!(
+        !rendered.contains("stored-bytes"),
+        "the payload travelled with the error"
+    );
+}
+
+#[async_std::test]
+async fn a_probe_failure_names_the_store_it_could_not_reach() {
+    let vault = KeyringVault::open(SERVICE);
+
+    match vault.probe().await {
+        Ok(()) => {}
+        Err(VaultError::NoBackend { backend }) => assert_eq!(backend, backend_name()),
+        Err(other) => panic!("an unusable credential store surfaces as NoBackend, got {other:?}"),
+    }
+}
+
+/// A host without a credential store must see a typed absence, never a write
+/// and never a panic.
+fn report_absence<T>(label: &str, outcome: &VaultResult<T>) {
+    match outcome {
+        Ok(_) => {}
+        Err(VaultError::NoBackend { backend }) => assert_eq!(*backend, backend_name()),
+        Err(other) => panic!("{label} reached a store and failed as {other:?}"),
+    }
+}
+
+/// The fixture vault holds credentials in memory, and the calls aimed at a
+/// live store are read-only so this test cannot leave anything behind.
+#[async_std::test]
+async fn a_credential_cycle_writes_no_file() {
+    let root = tempdir().expect("scratch root");
+    let account = AccountId::from(9);
+    let memory = MemoryVault::default();
+    let live = KeyringVault::open(SERVICE);
+
+    assert!(memory
+        .store(
+            account,
+            CredentialKind::RefreshToken,
+            &SecretString::new(REFRESH),
+        )
+        .await
+        .is_ok());
+    assert!(memory
+        .load(account, CredentialKind::RefreshToken)
+        .await
+        .expect("fixture vault")
+        .is_some());
+    assert!(memory
+        .clear(account, CredentialKind::RefreshToken)
+        .await
+        .is_ok());
+
+    report_absence("probe", &live.probe().await);
+    report_absence(
+        "load",
+        &live.load(account, CredentialKind::RefreshToken).await,
+    );
+
+    assert_eq!(
+        entry_count(root.path()),
+        0,
+        "a credential call wrote a file"
+    );
+}

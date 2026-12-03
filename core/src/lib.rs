@@ -74,6 +74,7 @@
 //!     java.managed.validate(id, java).await;
 //! }
 //! ```
+pub mod account;
 pub mod app;
 pub mod bus;
 pub mod data;

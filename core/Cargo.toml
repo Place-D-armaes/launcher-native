@@ -41,10 +41,16 @@ dunce = "1.0.5"
 tempfile = "3.21.0"
 shlex = "2.0.1"
 notify = "8.2.2"
+keyring = { version = "3.6.3", default-features = false }
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["async-secret-service", "crypto-rust", "async-io"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 windows-registry = "0.100.0"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemServices", "Win32_Security", "Win32_Security_Isolation", "Win32_Security_Authorization", "Wdk_Storage_FileSystem", "Wdk_Foundation"] }
 
