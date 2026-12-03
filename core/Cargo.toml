@@ -49,6 +49,9 @@ shlex = "2.0.1"
 notify = "8.2.2"
 keyring = { version = "3.6.3", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
+# Secret Service over zbus: pure Rust, no C library. `sync-secret-service` pulls
+# `dbus-secret-service` -> `dbus` -> `libdbus-sys` (pkg-config libdbus-1) and was
+# measured to behave identically, so the async feature set stays. See vault.rs.
 keyring = { version = "3.6.3", default-features = false, features = ["async-secret-service", "crypto-rust", "async-io"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
