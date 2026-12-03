@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT sync_state FROM build_installations WHERE build_key = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "sync_state",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6aab8ff9e4a2c068596a97b16b0ce65d30f4a58bea4e23b68d3b28cb30519af0"
+}

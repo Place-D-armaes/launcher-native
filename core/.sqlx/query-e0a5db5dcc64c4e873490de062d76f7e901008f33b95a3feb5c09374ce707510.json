@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                UPDATE build_installations\n                SET verified_files = ?, verified_bytes = ?, synced_at = datetime('now'),\n                    sync_state = 'verified', updated_at = datetime('now')\n                WHERE build_key = ? AND sync_state = 'syncing'\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "e0a5db5dcc64c4e873490de062d76f7e901008f33b95a3feb5c09374ce707510"
+}

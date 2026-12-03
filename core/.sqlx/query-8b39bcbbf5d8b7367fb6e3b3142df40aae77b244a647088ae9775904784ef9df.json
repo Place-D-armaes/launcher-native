@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM build_sync_files WHERE build_key = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "8b39bcbbf5d8b7367fb6e3b3142df40aae77b244a647088ae9775904784ef9df"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                    INSERT INTO build_cleanup_rules (build_key, folder, strict)\n                    VALUES (?, ?, ?)\n                    ON CONFLICT(build_key, folder) DO UPDATE SET strict = excluded.strict\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "342590f2263ae2d8889db2009956662c1486930a40d74730ec3f4d4dad27c3a8"
+}

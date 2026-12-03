@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                INSERT INTO build_installations (\n                    instance_id, build_key, manifest_revision, manifest_sha256, sync_state\n                )\n                VALUES (?, ?, ?, ?, 'missing')\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "60f02b90f0ecad7eeee7d25d3d5702b3d3904c93e63ad84f62c0cf4d420ac39a"
+}

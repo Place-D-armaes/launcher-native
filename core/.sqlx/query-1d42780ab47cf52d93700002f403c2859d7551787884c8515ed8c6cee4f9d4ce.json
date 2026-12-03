@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                UPDATE build_installations\n                SET manifest_revision = ?, manifest_sha256 = ?, sync_state = 'syncing',\n                    synced_at = NULL, updated_at = datetime('now')\n                WHERE instance_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "1d42780ab47cf52d93700002f403c2859d7551787884c8515ed8c6cee4f9d4ce"
+}

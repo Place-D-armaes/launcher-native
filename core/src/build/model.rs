@@ -27,6 +27,7 @@ use crate::{
         error::{BuildError, BuildResult},
         verify::canonical_bytes,
     },
+    instance::model::InstanceId,
     java::policy::JavaPolicy,
     modloader::model::{LoaderKind, LoaderSpec},
     utils::files::hash_valid,
@@ -35,6 +36,7 @@ use crate::{
 /// Which client build this is. Opaque to core: a provider's own name, checked
 /// only for the characters a directory name and a database key can carry.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct BuildKey(String);
 
 impl BuildKey {
@@ -269,6 +271,54 @@ impl BuildManifest {
         }
         Ok(())
     }
+}
+
+/// Where a client directory stands against a build revision. `Syncing` is a fact
+/// about a pass that started, never about one that finished: a row left
+/// `syncing` by a crash is as unlaunchable as `missing`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncState {
+    Missing,
+    Stale,
+    Syncing,
+    Verified,
+}
+
+impl SyncState {
+    /// The name this state has in the `sync_state` column, which is also its
+    /// serialized name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyncState::Missing => "missing",
+            SyncState::Stale => "stale",
+            SyncState::Syncing => "syncing",
+            SyncState::Verified => "verified",
+        }
+    }
+}
+
+/// One file a sync pass proved byte-for-byte, as the pass recorded it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifiedFile {
+    pub path: BuildPath,
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// An instance that has a build attached to it, and how far the reconciliation
+/// of that build had got. The counts are the last completed pass's evidence: a
+/// launch re-derives them from bytes, because a row records that a pass ran and
+/// cannot say what the directory holds now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildInstallation {
+    pub instance: InstanceId,
+    pub build: BuildKey,
+    pub revision: BuildRevision,
+    pub state: SyncState,
+    pub verified_files: u64,
+    pub verified_bytes: u64,
+    pub synced_at: Option<DateTime<Utc>>,
 }
 
 fn invalid(reason: impl Into<String>) -> BuildError {

@@ -23,6 +23,7 @@
 pub mod error;
 pub mod model;
 pub mod provider;
+pub(crate) mod storage;
 pub mod verify;
 
 #[cfg(test)]

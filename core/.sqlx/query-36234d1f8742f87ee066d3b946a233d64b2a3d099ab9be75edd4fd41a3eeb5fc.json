@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                    INSERT INTO build_sync_files (build_key, relative_path, sha256, size_bytes)\n                    VALUES (?, ?, ?, ?)\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "36234d1f8742f87ee066d3b946a233d64b2a3d099ab9be75edd4fd41a3eeb5fc"
+}

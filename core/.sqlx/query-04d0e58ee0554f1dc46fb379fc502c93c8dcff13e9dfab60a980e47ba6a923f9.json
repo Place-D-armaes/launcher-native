@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                SELECT instance_id, build_key, manifest_revision, sync_state,\n                    verified_files, verified_bytes, synced_at\n                FROM build_installations\n                ORDER BY build_key\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "instance_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "build_key",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "manifest_revision",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "sync_state",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "verified_files",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "verified_bytes",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "synced_at",
+        "ordinal": 6,
+        "type_info": "Datetime"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "04d0e58ee0554f1dc46fb379fc502c93c8dcff13e9dfab60a980e47ba6a923f9"
+}

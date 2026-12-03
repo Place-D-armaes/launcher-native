@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                UPDATE build_installations\n                SET sync_state = 'stale', updated_at = datetime('now')\n                WHERE instance_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "2b468bfc889d5ba61225966f16f719a6af34b9d3034e547b9116bc30147b7371"
+}

@@ -540,3 +540,221 @@ async fn column_shapes(db: &super::Database, table: &str) -> Vec<(String, String
         .map(|(_, name, declared, notnull, _, _)| (name, declared, notnull != 0))
         .collect()
 }
+
+/// The build tables arrive as an upgrade over everything already applied, and an
+/// upgrade may not disturb what an earlier migration catalogued.
+#[async_std::test]
+async fn build_upgrade_adds_installations_and_pass_evidence_over_applied_migrations() {
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    for migration in sqlx::migrate!("./migrations")
+        .iter()
+        .filter(|migration| migration.version <= 17)
+    {
+        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO instances(id,name,dir,version,loader,manifest_url,meta_provider) VALUES(1,'old','old','1.21','vanilla','https://example.invalid','prism')")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO content_objects(sha256,size_bytes,store_state) VALUES(?,3,'ready')")
+        .bind(format!("{:064x}", 1))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/0018_build_installations.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let name: String = sqlx::query_scalar("SELECT name FROM instances WHERE id=1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(name, "old");
+    let state: String = sqlx::query_scalar("SELECT store_state FROM content_objects")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "ready");
+
+    // An attachment starts with nothing verified, and its cleanup rules are
+    // recorded with it: a later pass has to honor what the manifest stated.
+    let digest = format!("{:064x}", 7);
+    sqlx::query("INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(1,'pack-1.21',?,?)")
+        .bind(&digest).bind(&digest).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO build_cleanup_rules(build_key,folder,strict) VALUES('pack-1.21','mods',1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO build_cleanup_rules(build_key,folder,strict) VALUES('pack-1.21','coremods',0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO build_sync_files(build_key,relative_path,sha256,size_bytes) VALUES('pack-1.21','mods/a.jar',?,3)")
+        .bind(&digest).execute(&pool).await.unwrap();
+
+    let recorded: (String, i64, i64, Option<String>) = sqlx::query_as(
+        "SELECT sync_state, verified_files, verified_bytes, synced_at FROM build_installations",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded, ("missing".to_string(), 0, 0, None));
+    let rules: Vec<(String, i64)> =
+        sqlx::query_as("SELECT folder, strict FROM build_cleanup_rules ORDER BY folder")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rules,
+        vec![("coremods".to_string(), 0), ("mods".to_string(), 1)]
+    );
+
+    // The evidence of a pass goes with the build it was recorded for.
+    sqlx::query("DELETE FROM build_installations WHERE instance_id=1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for table in ["build_sync_files", "build_cleanup_rules"] {
+        let count: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "{table} outlived the build it described");
+    }
+}
+
+#[async_std::test]
+async fn build_columns_refuse_values_outside_their_domain() {
+    let db = super::Database::init("sqlite::memory:").await.unwrap();
+    sqlx::query("INSERT INTO instances(id,name,dir,version,loader,manifest_url,meta_provider) VALUES(1,'one','one','1.21','vanilla','https://example.invalid','prism')")
+        .execute(&db.pool).await.unwrap();
+
+    let digest = format!("{:064x}", 7);
+    sqlx::query("INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(1,'pack',?,?)")
+        .bind(&digest).bind(&digest).execute(&db.pool).await.unwrap();
+    sqlx::query("INSERT INTO build_cleanup_rules(build_key,folder) VALUES('pack','mods')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO build_sync_files(build_key,relative_path,sha256,size_bytes) VALUES('pack','mods/a.jar',?,3)")
+        .bind(&digest).execute(&db.pool).await.unwrap();
+
+    let refused = [
+        // A revision and a document digest are 64 hex digits of the shape core
+        // produces, or nothing. (A SQLite GLOB range is case-insensitive, so
+        // lowercase is core's rule, not one this column can state.)
+        format!("INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(2,'a','{}','{}g')", digest, digest),
+        format!("INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(3,'b','{}','{digest}')", digest.chars().take(63).collect::<String>()),
+        format!("INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(4,'c','{}','{digest}')", "z".repeat(64)),
+        "INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(5,'d',NULL,'d')".to_string(),
+        // A sync state is one of four names.
+        "INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256,sync_state) VALUES(6,'e','r','r','done')".to_string(),
+        "INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256,sync_state) VALUES(7,'f','r','r',NULL)".to_string(),
+        "UPDATE build_installations SET sync_state='synced' WHERE build_key='pack'".to_string(),
+        // A counts column counts, and a flag is a flag.
+        "UPDATE build_installations SET verified_files=-1 WHERE build_key='pack'".to_string(),
+        "UPDATE build_installations SET verified_bytes=-3 WHERE build_key='pack'".to_string(),
+        "UPDATE build_cleanup_rules SET strict=2 WHERE folder='mods'".to_string(),
+        "UPDATE build_cleanup_rules SET strict=-1 WHERE folder='mods'".to_string(),
+        // The recorded file set answers to the same digest shape. A SQLite GLOB
+        // range is case-insensitive, so an uppercase digest is a hex digest as far
+        // as the column is concerned (core's `validate` is what insists on
+        // lowercase); a non-hex letter, a short value and a negative size are not.
+        format!("INSERT INTO build_sync_files(build_key,relative_path,sha256,size_bytes) VALUES('pack','mods/b.jar','{}',1)", digest.replace("7", "Z")),
+        "INSERT INTO build_sync_files(build_key,relative_path,sha256,size_bytes) VALUES('pack','mods/b.jar','short',1)".to_string(),
+        "INSERT INTO build_sync_files(build_key,relative_path,sha256,size_bytes) VALUES('pack','mods/b.jar',?,-1)".to_string(),
+    ];
+    for statement in &refused {
+        assert!(
+            sqlx::query(statement).execute(&db.pool).await.is_err(),
+            "accepted a value outside its domain: {statement}"
+        );
+    }
+
+    for state in ["missing", "stale", "syncing", "verified"] {
+        sqlx::query("UPDATE build_installations SET sync_state = ? WHERE build_key = 'pack'")
+            .bind(state)
+            .execute(&db.pool)
+            .await
+            .unwrap_or_else(|error| panic!("{state} is a sync state: {error}"));
+    }
+    for strict in [0i64, 1] {
+        sqlx::query("UPDATE build_cleanup_rules SET strict = ? WHERE folder = 'mods'")
+            .bind(strict)
+            .execute(&db.pool)
+            .await
+            .unwrap_or_else(|error| panic!("{strict} is a flag: {error}"));
+    }
+
+    let sizes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM build_sync_files WHERE size_bytes >= 0")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(sizes, 1);
+}
+
+#[async_std::test]
+async fn a_build_installation_restricts_its_instance_and_shares_its_key() {
+    let db = super::Database::init("sqlite::memory:").await.unwrap();
+    for id in [1i64, 2] {
+        sqlx::query("INSERT INTO instances(id,name,dir,version,loader,manifest_url,meta_provider) VALUES(?,?,?,'1.21','vanilla','https://example.invalid','prism')")
+            .bind(id)
+            .bind(format!("name-{id}"))
+            .bind(format!("dir-{id}"))
+            .execute(&db.pool).await.unwrap();
+    }
+    let digest = format!("{:064x}", 7);
+
+    // A registered instance is the only thing an attachment can name.
+    let orphan = super::DbError::from(
+        sqlx::query("INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(99,'orphan',?,?)")
+            .bind(&digest).bind(&digest)
+            .execute(&db.pool).await
+            .unwrap_err(),
+    );
+    assert!(matches!(orphan, super::DbError::ForeignKey(_)));
+
+    // One authoritative copy per build key: a second instance cannot attach the
+    // same build under its own row.
+    sqlx::query("INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(1,'pack',?,?)")
+        .bind(&digest).bind(&digest).execute(&db.pool).await.unwrap();
+    let shared = super::DbError::from(
+        sqlx::query("INSERT INTO build_installations(instance_id,build_key,manifest_revision,manifest_sha256) VALUES(2,'pack',?,?)")
+            .bind(&digest).bind(&digest)
+            .execute(&db.pool).await
+            .unwrap_err(),
+    );
+    assert!(matches!(shared, super::DbError::Conflict(_)));
+
+    // An attached instance is not deletable while the attachment stands. A
+    // `RESTRICT` refusal is the engine enforcing the FK, but sqlx recognizes only
+    // a plain foreign-key violation as one, so core sees it as a database error
+    // carrying the engine's own words.
+    let refused = sqlx::query("DELETE FROM instances WHERE id=1")
+        .execute(&db.pool)
+        .await
+        .expect_err("an attachment restricts its instance");
+    let message = refused
+        .as_database_error()
+        .map(|error| error.message().to_string())
+        .unwrap_or_default();
+    assert!(message.contains("FOREIGN KEY"), "{refused:?}");
+    assert!(matches!(
+        super::DbError::from(refused),
+        super::DbError::Db { .. }
+    ));
+    sqlx::query("DELETE FROM build_installations WHERE instance_id=1")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM instances WHERE id=1")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+}
