@@ -11,6 +11,9 @@
 //! ```compile_fail
 //! fn bypass(core: &sonata_launcher_core::GlobalState) { let _ = &core.services; }
 //! ```
+//! ```compile_fail
+//! fn bypass(core: &sonata_launcher_core::GlobalState) { let _ = &core.services.accounts; }
+//! ```
 //! Registry/admission mutation is owned by services:
 //! ```compile_fail
 //! use sonata_launcher_core::data::registry::operation::OperationRegistry;
@@ -41,6 +44,12 @@
 //! ```
 //! ```compile_fail
 //! use sonata_launcher_core::instance::init::install;
+//! ```
+//! ```compile_fail
+//! use sonata_launcher_core::account::storage::DbAccountStore;
+//! ```
+//! ```compile_fail
+//! use sonata_launcher_core::account::registry::AccountRegistry;
 //! ```
 //! ```compile_fail
 //! use sonata_launcher_core::instance::launch::resolved;

@@ -27,7 +27,13 @@ thiserror = "2.0.12"
 getset = "0.1.6"
 regex = "1.11.1"
 async-channel = "2.5.0"
-sqlx = { version = "0.8.6", features = ["sqlite", "runtime-async-std"] }
+# `chrono` is the SQLite `DATETIME` <-> `DateTime<Utc>` mapping the account
+# tables' expiry columns need; it adds no crate of its own.
+sqlx = { version = "0.8.6", features = [
+    "sqlite",
+    "runtime-async-std",
+    "chrono",
+] }
 serde_with = "3.14.0"
 linked-hash-map = "0.5.6"
 dotenvy = "0.15.7"

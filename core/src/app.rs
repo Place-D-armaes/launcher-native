@@ -4,6 +4,10 @@ use async_std::task;
 use thiserror::Error;
 
 use crate::{
+    account::{
+        service::AccountService,
+        vault::{CredentialVault, KeyringVault},
+    },
     bus::EventBus,
     data::{
         config::{Config, DEFAULT_EVENTBUS_CAPACITY},
@@ -26,6 +30,10 @@ use crate::{
     version::catalog::VersionCatalog,
 };
 
+/// Store key the OS credential entries for account refresh credentials are made
+/// under. It names the launcher, not an account or a credential.
+const ACCOUNT_CREDENTIAL_SERVICE: &str = "sonata.launcher.account";
+
 struct LauncherServices {
     content: Arc<crate::instance::content::service::InstanceContentService>,
     java: Arc<JavaService>,
@@ -33,6 +41,7 @@ struct LauncherServices {
     instances: Arc<InstanceService>,
     modloaders: Arc<crate::modloader::catalog::ModloaderCatalog>,
     options: Arc<OptionsService>,
+    accounts: Arc<AccountService>,
 }
 
 pub struct GlobalState {
@@ -139,6 +148,19 @@ impl GlobalState {
 
         let settings = Arc::new(SettingsService::new(Arc::clone(&db)));
 
+        // The credential store is chosen, never probed: `vault_status()` is the
+        // host's call, and bootstrap must not fail because a keyring is away.
+        let vault: Arc<dyn CredentialVault> = config
+            .credential_vault
+            .clone()
+            .unwrap_or_else(|| Arc::new(KeyringVault::open(ACCOUNT_CREDENTIAL_SERVICE)));
+        let accounts = Arc::new(AccountService::new(
+            Arc::clone(&db),
+            bus.clone(),
+            Arc::clone(&operations),
+            vault,
+        ));
+
         let instance_service = Arc::new(InstanceService::new(
             Arc::clone(&db),
             Arc::clone(&settings),
@@ -181,6 +203,7 @@ impl GlobalState {
                 bus.clone(),
                 operations.tasks.clone(),
             )),
+            accounts,
         };
 
         // Background workers start only after every fallible bootstrap step.
@@ -351,6 +374,10 @@ impl GlobalState {
 
     pub fn options(&self) -> Arc<OptionsService> {
         Arc::clone(&self.services.options)
+    }
+
+    pub fn accounts(&self) -> Arc<AccountService> {
+        Arc::clone(&self.services.accounts)
     }
 }
 

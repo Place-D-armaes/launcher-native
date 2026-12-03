@@ -1,4 +1,4 @@
-use std::{fs, io::Error as IoError, path::Path};
+use std::{fs, future::Future, io::Error as IoError, path::Path, time::Duration};
 
 use tempfile::tempdir;
 
@@ -16,6 +16,7 @@ use crate::{
 
 const REFRESH: &str = "refresh-token-value-never-logged";
 const SERVICE: &str = "sonata.launcher.test";
+const SMOKE_WAIT: Duration = Duration::from_secs(20);
 
 fn entry_count(path: &Path) -> usize {
     fs::read_dir(path)
@@ -204,4 +205,55 @@ async fn a_credential_cycle_writes_no_file() {
         0,
         "a credential call wrote a file"
     );
+}
+
+/// The real credential store, end to end. `#[ignore]`d because a test run has no
+/// right to write to the machine a developer is working on: run it explicitly
+/// with `cargo test --locked --workspace -- --ignored`, and it stores and removes
+/// one entry under the test service id. CI does not run ignored tests.
+///
+/// A store that will not answer must not turn an explicit run into a hung
+/// process: Secret Service can wait for a prompt nobody is there to dismiss.
+#[async_std::test]
+#[ignore = "requires a reachable OS credential store; run it explicitly with --ignored"]
+async fn the_os_credential_store_round_trips_one_refresh_credential() {
+    // An account number core would never hand out, so this entry cannot meet a
+    // real session's credential in the store.
+    let account = AccountId::from(i64::MAX);
+    let vault = KeyringVault::open(SERVICE);
+    let stored = SecretString::new(REFRESH);
+
+    answer("probe", vault.probe())
+        .await
+        .expect("no credential store to round-trip through");
+    answer(
+        "store",
+        vault.store(account, CredentialKind::RefreshToken, &stored),
+    )
+    .await
+    .expect("storing a credential");
+    let loaded = answer("load", vault.load(account, CredentialKind::RefreshToken))
+        .await
+        .expect("loading a credential")
+        .expect("the credential that was just stored");
+    assert_eq!(loaded, stored);
+
+    answer("clear", vault.clear(account, CredentialKind::RefreshToken))
+        .await
+        .expect("clearing a credential");
+    assert!(
+        answer("load", vault.load(account, CredentialKind::RefreshToken))
+            .await
+            .expect("loading a credential")
+            .is_none(),
+        "clearing left an entry behind"
+    );
+}
+
+async fn answer<T>(label: &str, call: impl Future<Output = VaultResult<T>>) -> VaultResult<T> {
+    async_std::future::timeout(SMOKE_WAIT, call)
+        .await
+        .unwrap_or_else(|_| {
+            panic!("the credential store did not answer {label} within {SMOKE_WAIT:?}")
+        })
 }

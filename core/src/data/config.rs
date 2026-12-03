@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use crate::version::provider::MetaProvider;
 
@@ -9,6 +9,9 @@ pub struct Config {
     /// Supplied by the host application; the core never reads credentials from
     /// process environment during bootstrap.
     pub curseforge_api_key: Option<String>,
+    /// Where a refresh credential is kept. `None` is the OS credential store:
+    /// the core has no other vault to fall back to.
+    pub credential_vault: Option<Arc<dyn crate::account::vault::CredentialVault>>,
     /// Host policy for automatic first-run discovery. Explicit rediscovery stays
     /// available; disabling startup discovery does not alter persisted flags.
     pub discover_java_on_startup: bool,
@@ -35,6 +38,7 @@ impl Config {
             dirs: DirOverrides::default(),
             database_url: None,
             curseforge_api_key: None,
+            credential_vault: None,
             discover_java_on_startup: true,
 
             meta_provider: MetaProvider::Prism,

@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                SELECT id, external_ref, username, uuid, role, donate_tier, avatar_url,\n                    banned, ban_reason\n                FROM accounts\n                WHERE external_ref = ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "external_ref",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "username",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "uuid",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "role",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "donate_tier",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "avatar_url",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "banned",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ban_reason",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "d0e69ce050f655413617465163fcc48cb145cc011845082a4babf3f048723738"
+}

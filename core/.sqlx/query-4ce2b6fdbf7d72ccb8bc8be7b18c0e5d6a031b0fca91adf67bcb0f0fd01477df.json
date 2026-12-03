@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                INSERT INTO accounts (\n                    external_ref, username, uuid, role, donate_tier, avatar_url,\n                    banned, ban_reason, session_state, access_expires_at,\n                    refresh_credential_present\n                )\n                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n                ON CONFLICT(external_ref) DO UPDATE SET\n                    username = excluded.username,\n                    uuid = excluded.uuid,\n                    role = excluded.role,\n                    donate_tier = excluded.donate_tier,\n                    avatar_url = excluded.avatar_url,\n                    banned = excluded.banned,\n                    ban_reason = excluded.ban_reason,\n                    session_state = excluded.session_state,\n                    access_expires_at = excluded.access_expires_at,\n                    refresh_credential_present = CASE\n                        WHEN excluded.refresh_credential_present = 1 THEN 1\n                        ELSE accounts.refresh_credential_present\n                    END,\n                    updated_at = datetime('now')\n                RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4ce2b6fdbf7d72ccb8bc8be7b18c0e5d6a031b0fca91adf67bcb0f0fd01477df"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                    INSERT INTO account_challenges (account_id, expires_at)\n                    VALUES (?, ?)\n                    ON CONFLICT(account_id) DO UPDATE SET\n                        requested_at = datetime('now'),\n                        expires_at = excluded.expires_at\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "01a2146c95aaa407c82ac6ddb7c843ec2a122ee863578037b1addd9044540a49"
+}

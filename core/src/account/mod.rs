@@ -5,11 +5,12 @@
 //! login, second factor, or refresh on its own side and hands core one
 //! `SessionUpdate`. The refresh token goes to the OS credential store; the
 //! access token lives only in this process.
-//!
-//! Storage, the registry, the service, and the refresh coordinator belong to
-//! the following steps: this module owns forms and mechanisms only.
 pub mod error;
+pub mod event;
 pub mod model;
+pub(crate) mod registry;
+pub mod service;
+pub(crate) mod storage;
 pub mod vault;
 
 #[cfg(test)]

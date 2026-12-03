@@ -327,3 +327,216 @@ async fn constraint_mapping_uses_database_metadata_and_keeps_sql_source() {
     );
     assert!(matches!(misleading, super::DbError::Db(_)));
 }
+
+#[async_std::test]
+async fn accounts_upgrade_adds_profiles_and_challenges_over_applied_migrations() {
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    for migration in sqlx::migrate!("./migrations")
+        .iter()
+        .filter(|migration| migration.version <= 16)
+    {
+        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO instances(id,name,dir,version,loader,manifest_url,meta_provider) VALUES(1,'old','old','1.21','vanilla','https://example.invalid','prism')")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO content_objects(sha256,size_bytes,store_state) VALUES(?,3,'ready')")
+        .bind(format!("{:064x}", 1))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!("../../../migrations/0017_accounts.sql"))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // An upgrade may not disturb what an earlier migration already catalogued.
+    let name: String = sqlx::query_scalar("SELECT name FROM instances WHERE id=1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(name, "old");
+    let state: String = sqlx::query_scalar("SELECT store_state FROM content_objects")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "ready");
+
+    // The recorded session is a state name and a flag, never a credential.
+    sqlx::query("INSERT INTO accounts(id,external_ref,username,uuid,session_state,refresh_credential_present) VALUES(1,'provider-account-42','player',?,'expired',1)")
+        .bind("0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1d")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO account_challenges(account_id,expires_at) VALUES(1,'2026-01-01 00:00:00')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let recorded: (String, i64) =
+        sqlx::query_as("SELECT session_state, refresh_credential_present FROM accounts WHERE id=1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(recorded, ("expired".to_string(), 1));
+
+    let anonymous_default: String = sqlx::query_scalar(
+        "INSERT INTO accounts(external_ref,username,uuid) VALUES('fresh','player','0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1d') RETURNING session_state",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(anonymous_default, "anonymous");
+
+    // A challenge belongs to its account and goes with it.
+    sqlx::query("DELETE FROM accounts WHERE id=1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let challenges: i64 = sqlx::query_scalar("SELECT count(*) FROM account_challenges")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(challenges, 0);
+    assert!(
+        sqlx::query(
+            "INSERT INTO account_challenges(account_id,expires_at) VALUES(9,'2026-01-01 00:00:00')"
+        )
+        .execute(&pool)
+        .await
+        .is_err(),
+        "a challenge named an account that does not exist"
+    );
+}
+
+#[async_std::test]
+async fn account_columns_refuse_values_outside_their_domain() {
+    let db = super::Database::init("sqlite::memory:").await.unwrap();
+    let uuid = "0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1d";
+
+    sqlx::query("INSERT INTO accounts(external_ref,username,uuid) VALUES('plain','player',?)")
+        .bind(uuid)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let refused = [
+        // A uuid is a hyphenated 36-character lowercase hex string, or nothing.
+        format!("INSERT INTO accounts(external_ref,username,uuid) VALUES('a','p','{}')", uuid.replace('-', "")),
+        format!("INSERT INTO accounts(external_ref,username,uuid) VALUES('b','p','{}')", uuid.to_uppercase()),
+        "INSERT INTO accounts(external_ref,username,uuid) VALUES('c','p','0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1!')".to_string(),
+        "INSERT INTO accounts(external_ref,username,uuid) VALUES('d','p',NULL)".to_string(),
+        // A flag is a flag.
+        "INSERT INTO accounts(external_ref,username,uuid,banned) VALUES('e','p','0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1d',2)".to_string(),
+        "INSERT INTO accounts(external_ref,username,uuid,banned) VALUES('f','p','0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1d',-1)".to_string(),
+        "INSERT INTO accounts(external_ref,username,uuid,refresh_credential_present) VALUES('g','p','0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1d',2)".to_string(),
+        "INSERT INTO accounts(external_ref,username,uuid,session_state) VALUES('h','p','0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1d','signed_in')".to_string(),
+        "INSERT INTO accounts(external_ref,username,uuid,session_state) VALUES('i','p','0a1b2c3d-4e5f-4a6b-8c7d-6e5f4a3b2c1d',NULL)".to_string(),
+        "UPDATE accounts SET session_state='unknown' WHERE external_ref='plain'".to_string(),
+        "UPDATE accounts SET refresh_credential_present=1.5 WHERE external_ref='plain'".to_string(),
+    ];
+    for statement in &refused {
+        assert!(
+            sqlx::query(statement).execute(&db.pool).await.is_err(),
+            "accepted a value outside its domain: {statement}"
+        );
+    }
+
+    for state in [
+        "anonymous",
+        "awaiting_second_factor",
+        "authenticated",
+        "expired",
+        "blocked",
+    ] {
+        sqlx::query("UPDATE accounts SET session_state = ? WHERE external_ref = 'plain'")
+            .bind(state)
+            .execute(&db.pool)
+            .await
+            .unwrap_or_else(|error| panic!("{state} is a session state: {error}"));
+    }
+    for flag in [0i64, 1] {
+        sqlx::query("UPDATE accounts SET banned = ?, refresh_credential_present = ? WHERE external_ref = 'plain'")
+            .bind(flag)
+            .bind(flag)
+            .execute(&db.pool)
+            .await
+            .unwrap_or_else(|error| panic!("{flag} is a flag: {error}"));
+    }
+}
+
+/// Every column of the account tables, by name and declared type. Nothing in
+/// this set can hold an access or refresh token: the only credential-adjacent
+/// columns are an expiry timestamp and an integer flag.
+#[async_std::test]
+async fn account_tables_have_no_column_able_to_carry_a_credential() {
+    let db = super::Database::init("sqlite::memory:").await.unwrap();
+
+    let accounts = column_shapes(&db, "accounts").await;
+    let names: Vec<&str> = accounts.iter().map(|(name, _, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "id",
+            "external_ref",
+            "username",
+            "uuid",
+            "role",
+            "donate_tier",
+            "avatar_url",
+            "banned",
+            "ban_reason",
+            "session_state",
+            "access_expires_at",
+            "refresh_credential_present",
+            "updated_at",
+        ]
+    );
+
+    let text: Vec<&str> = accounts
+        .iter()
+        .filter(|(_, declared, _)| declared == "TEXT")
+        .map(|(name, _, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        text,
+        vec![
+            "external_ref",
+            "username",
+            "uuid",
+            "role",
+            "donate_tier",
+            "avatar_url",
+            "ban_reason",
+            "session_state",
+        ]
+    );
+
+    for (name, declared, _) in &accounts {
+        if name.contains("credential") || name.contains("token") || name.contains("secret") {
+            assert_eq!(declared, "INTEGER", "{name} must be a flag, never a value");
+        }
+    }
+    assert!(accounts
+        .iter()
+        .any(|(name, declared, _)| name == "access_expires_at" && declared == "DATETIME"));
+
+    let challenges = column_shapes(&db, "account_challenges").await;
+    let names: Vec<&str> = challenges
+        .iter()
+        .map(|(name, _, _)| name.as_str())
+        .collect();
+    assert_eq!(names, vec!["account_id", "requested_at", "expires_at"]);
+}
+
+async fn column_shapes(db: &super::Database, table: &str) -> Vec<(String, String, bool)> {
+    let rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
+        sqlx::query_as(&format!("PRAGMA table_info({table})"))
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+
+    rows.into_iter()
+        .map(|(_, name, declared, notnull, _, _)| (name, declared, notnull != 0))
+        .collect()
+}
