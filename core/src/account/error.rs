@@ -5,7 +5,10 @@
 use thiserror::Error;
 
 use crate::{
-    account::model::{AccountId, SessionKind},
+    account::{
+        model::{AccountId, SessionKind},
+        provider::ProviderError,
+    },
     data::db::DbError,
     operations::TaskError,
 };
@@ -45,6 +48,9 @@ pub enum AccountError {
 
     #[error(transparent)]
     Vault(#[from] VaultError),
+
+    #[error(transparent)]
+    Provider(#[from] ProviderError),
 
     #[error(transparent)]
     Db(#[from] DbError),

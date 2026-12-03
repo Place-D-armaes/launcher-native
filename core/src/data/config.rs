@@ -12,6 +12,10 @@ pub struct Config {
     /// Where a refresh credential is kept. `None` is the OS credential store:
     /// the core has no other vault to fall back to.
     pub credential_vault: Option<Arc<dyn crate::account::vault::CredentialVault>>,
+    /// The host's identity service, which trades a stored refresh credential
+    /// for a new access token. `None` means the host renews on its own side:
+    /// core then never mints a token and hands out only what it was given.
+    pub identity_provider: Option<Arc<dyn crate::account::provider::IdentityProvider>>,
     /// Host policy for automatic first-run discovery. Explicit rediscovery stays
     /// available; disabling startup discovery does not alter persisted flags.
     pub discover_java_on_startup: bool,
@@ -39,6 +43,7 @@ impl Config {
             database_url: None,
             curseforge_api_key: None,
             credential_vault: None,
+            identity_provider: None,
             discover_java_on_startup: true,
 
             meta_provider: MetaProvider::Prism,

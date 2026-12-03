@@ -235,8 +235,10 @@ fn an_account_id_is_transparently_its_own_number() {
 
 /// `AccountService` over an in-memory database and a `MemoryVault`: which
 /// session a `SessionUpdate` produces, what it reports on the bus, and which
-/// values never leave the process.
-mod live_session {
+/// values never leave the process. `capture()` is the process-wide tracing
+/// capture the refresh tests share, because a process can only have one default
+/// subscriber.
+pub(crate) mod live_session {
     use std::{
         path::Path,
         sync::{Arc, Mutex},
@@ -296,6 +298,9 @@ mod live_session {
             bus.clone(),
             Arc::new(OperationRegistry::new(bus.clone())),
             vault.clone(),
+            // No identity provider: these sessions are renewed by the host, if
+            // at all.
+            None,
         ));
 
         Session {
@@ -1005,6 +1010,7 @@ mod live_session {
             bus.clone(),
             Arc::new(OperationRegistry::new(bus.clone())),
             Arc::new(RefusingVault),
+            None,
         );
         let mut events = bus.subscribe();
 
@@ -1048,6 +1054,7 @@ mod live_session {
             bus.clone(),
             Arc::new(OperationRegistry::new(bus.clone())),
             Arc::new(NoBackendVault),
+            None,
         );
         let mut events = bus.subscribe();
 
@@ -1127,10 +1134,10 @@ mod live_session {
     }
 
     #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<String>>>);
+    pub(crate) struct Capture(Arc<Mutex<Vec<String>>>);
 
     impl Capture {
-        fn fields(&self) -> Vec<String> {
+        pub(crate) fn fields(&self) -> Vec<String> {
             self.0.lock().expect("capture lock").clone()
         }
     }
@@ -1179,7 +1186,7 @@ mod live_session {
     /// the half of the session that thread polls.
     static CAPTURE: std::sync::OnceLock<Capture> = std::sync::OnceLock::new();
 
-    fn capture() -> Capture {
+    pub(crate) fn capture() -> Capture {
         CAPTURE
             .get_or_init(|| {
                 let capture = Capture::default();

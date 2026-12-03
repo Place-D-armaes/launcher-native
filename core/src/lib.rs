@@ -52,6 +52,9 @@
 //! use sonata_launcher_core::account::registry::AccountRegistry;
 //! ```
 //! ```compile_fail
+//! use sonata_launcher_core::account::lifecycle::RefreshCoordinator;
+//! ```
+//! ```compile_fail
 //! use sonata_launcher_core::instance::launch::resolved;
 //! ```
 //! ```compile_fail

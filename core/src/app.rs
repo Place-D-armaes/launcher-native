@@ -150,6 +150,9 @@ impl GlobalState {
 
         // The credential store is chosen, never probed: `vault_status()` is the
         // host's call, and bootstrap must not fail because a keyring is away.
+        // The identity service is likewise only wired in: core never asks a
+        // provider anything until a host calls `access()` for a token it cannot
+        // still use.
         let vault: Arc<dyn CredentialVault> = config
             .credential_vault
             .clone()
@@ -159,6 +162,7 @@ impl GlobalState {
             bus.clone(),
             Arc::clone(&operations),
             vault,
+            config.identity_provider.clone(),
         ));
 
         let instance_service = Arc::new(InstanceService::new(

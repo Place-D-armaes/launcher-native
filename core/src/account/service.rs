@@ -18,10 +18,12 @@ use crate::{
     account::{
         error::{AccountError, AccountResult, VaultError},
         event::AccountEvent,
+        lifecycle::{RefreshCoordinator, RefreshReason},
         model::{
             validate_transition, AccessGrant, AccountId, AccountProfile, BanStatus, SessionKind,
             SessionState, SessionUpdate,
         },
+        provider::IdentityProvider,
         registry::AccountRegistry,
         storage::DbAccountStore,
         vault::{CredentialKind, CredentialVault},
@@ -36,22 +38,41 @@ pub struct AccountService {
     registry: Arc<AccountRegistry>,
     vault: Arc<dyn CredentialVault>,
     gate: Arc<async_std::sync::Mutex<()>>,
+    refresh: RefreshCoordinator,
     bus: EventBus,
     operations: Arc<OperationRegistry>,
 }
 
 impl AccountService {
+    /// Builds the session service. `provider` is the host's identity service,
+    /// or `None` for a host that renews access tokens on its own side; nothing
+    /// here touches a credential store or a network.
     pub(crate) fn new(
         db: Arc<Database>,
         bus: EventBus,
         operations: Arc<OperationRegistry>,
         vault: Arc<dyn CredentialVault>,
+        provider: Option<Arc<dyn IdentityProvider>>,
     ) -> Self {
+        let registry = Arc::new(AccountRegistry::new());
+        let store = Arc::new(DbAccountStore::new(db));
+        let gate = Arc::new(async_std::sync::Mutex::new(()));
+        let refresh = RefreshCoordinator::new(
+            Arc::clone(&registry),
+            Arc::clone(&store),
+            Arc::clone(&vault),
+            provider,
+            Arc::clone(&gate),
+            bus.clone(),
+            Arc::clone(&operations),
+        );
+
         Self {
-            store: Arc::new(DbAccountStore::new(db)),
-            registry: Arc::new(AccountRegistry::new()),
+            store,
+            registry,
             vault,
-            gate: Arc::new(async_std::sync::Mutex::new(())),
+            gate,
+            refresh,
             bus,
             operations,
         }
@@ -204,11 +225,14 @@ impl AccountService {
         Ok(())
     }
 
-    /// The live access token for the current session.
+    /// The live access token for the current session, renewed through the
+    /// host's identity provider when this process cannot still use the one it
+    /// holds.
     ///
-    /// A session that names an account but holds no live token is moved to
-    /// `Expired` and this call is refused: minting a token is the refresh
-    /// coordinator's work, not something `access` invents.
+    /// A `Blocked` session, an outstanding second factor, and a session with no
+    /// account are refused here without asking a provider anything. Minting a
+    /// token is the refresh coordinator's work, never something `access`
+    /// invents.
     pub async fn access(&self) -> AccountResult<AccessGrant> {
         let state = self.registry.state();
         if let Some(reason) = refusal_for(state.kind()) {
@@ -219,13 +243,7 @@ impl AccountService {
             });
         }
 
-        // Nothing here refreshes a token, so a token that has not expired is
-        // still the session's own.
-        if let Some(grant) = self.registry.live_access(Utc::now(), Duration::ZERO) {
-            return Ok(grant);
-        }
-
-        Err(self.expire_session(state.kind()))
+        self.refresh.acquire(RefreshReason::HostRequested).await
     }
 
     /// Ends the session: the live access token, the recorded session, and the
@@ -240,30 +258,6 @@ impl AccountService {
 
         let account = self.registry.account();
         self.end_session(account).await
-    }
-
-    /// A session that names an account but holds no live token is expired, and
-    /// the record and the `Expired` event follow it once: a caller that asks
-    /// twice does not hear the same fact twice.
-    fn expire_session(&self, from: SessionKind) -> AccountError {
-        if let Some(account) = self.registry.account() {
-            if from != SessionKind::Expired {
-                self.registry.set_state(SessionState::Expired { account });
-                self.bus.publish(AccountEvent::Expired { account });
-            }
-
-            return AccountError::Transition {
-                from,
-                to: SessionKind::Authenticated,
-                reason: "this session holds no live access token",
-            };
-        }
-
-        AccountError::Transition {
-            from,
-            to: SessionKind::Authenticated,
-            reason: "there is no session to take an access token from",
-        }
     }
 
     /// The account this database already knows for a profile, if it knows one.
