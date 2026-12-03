@@ -48,6 +48,9 @@ tempfile = "3.21.0"
 shlex = "2.0.1"
 notify = "8.2.2"
 keyring = { version = "3.6.3", default-features = false }
+# Ed25519 for build manifests: pure Rust (`curve25519-dalek` + `sha2`), no C
+# crypto backend. Only `std` is needed to verify a signature over bytes.
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # Secret Service over zbus: pure Rust, no C library. `sync-secret-service` pulls
 # `dbus-secret-service` -> `dbus` -> `libdbus-sys` (pkg-config libdbus-1) and was

@@ -16,6 +16,10 @@ pub struct Config {
     /// for a new access token. `None` means the host renews on its own side:
     /// core then never mints a token and hands out only what it was given.
     pub identity_provider: Option<Arc<dyn crate::account::provider::IdentityProvider>>,
+    /// How a build manifest is checked. `None` refuses every build entry point
+    /// with `BuildError::VerifierNotConfigured`: `Unverified` is a host's visible
+    /// decision, never a default the core reaches on its own.
+    pub manifest_verification: Option<crate::build::verify::ManifestVerification>,
     /// Host policy for automatic first-run discovery. Explicit rediscovery stays
     /// available; disabling startup discovery does not alter persisted flags.
     pub discover_java_on_startup: bool,
@@ -44,6 +48,7 @@ impl Config {
             curseforge_api_key: None,
             credential_vault: None,
             identity_provider: None,
+            manifest_verification: None,
             discover_java_on_startup: true,
 
             meta_provider: MetaProvider::Prism,

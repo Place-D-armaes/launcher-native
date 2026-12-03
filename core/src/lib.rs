@@ -88,6 +88,7 @@
 //! ```
 pub mod account;
 pub mod app;
+pub mod build;
 pub mod bus;
 pub mod data;
 pub mod instance;
