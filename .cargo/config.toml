@@ -1,0 +1,10 @@
+[env]
+# The core keeps checked-in `.sqlx` query metadata, so builds and tests do not
+# need a development database.
+SQLX_OFFLINE = "true"
+
+[build]
+# The repository disk is nearly full and this workspace's compiled output is
+# gigabytes. Artifacts go to the approved scratch filesystem; `cargo clean` and
+# deleting that directory are always safe, it holds nothing precious.
+target-dir = "/tmp/opencode/target"

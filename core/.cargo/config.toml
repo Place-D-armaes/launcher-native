@@ -3,5 +3,10 @@
 # need a development database. See core/README.md.
 SQLX_OFFLINE = "true"
 
+[build]
+# The same scratch directory the workspace root uses: a per-crate `target/`
+# would duplicate gigabytes on the repository disk.
+target-dir = "/tmp/opencode/target"
+
 [target.x86_64-pc-windows-gnu]
 runner = "/usr/bin/wine"
