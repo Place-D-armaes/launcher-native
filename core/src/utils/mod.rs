@@ -13,6 +13,7 @@ pub(crate) mod process;
 pub(crate) mod process_confinement;
 pub(crate) mod process_group;
 pub(crate) mod process_pin;
+pub mod secret;
 pub mod url;
 
 pub async fn get_home_dir() -> Option<PathBuf> {
