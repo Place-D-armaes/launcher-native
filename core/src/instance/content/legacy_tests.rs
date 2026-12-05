@@ -798,6 +798,7 @@ fn legacy_migration_crash_child() {
             java,
             operations.clone(),
             paths.clone(),
+            Arc::new(crate::instance::launch::gate::AllowAllGate),
             bus,
         ));
         InstanceContentService::new(db, paths, instances, None, operations)

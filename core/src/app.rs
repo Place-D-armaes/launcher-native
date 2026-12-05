@@ -17,7 +17,7 @@ use crate::{
         registry::operation::OperationRegistry,
     },
     instance::{
-        options::service::OptionsService, service::InstanceService,
+        launch::gate::AllowAllGate, options::service::OptionsService, service::InstanceService,
         settings::service::SettingsService,
     },
     java::{
@@ -171,6 +171,9 @@ impl GlobalState {
             Arc::clone(&java_service),
             Arc::clone(&operations),
             Arc::clone(&paths),
+            // The build subsystem replaces this with its own gate once it is
+            // wired; until then nothing refuses a launch for sync reasons.
+            Arc::new(AllowAllGate),
             bus.clone(),
         ));
 

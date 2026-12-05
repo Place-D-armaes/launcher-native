@@ -112,6 +112,12 @@ pub enum InstanceError {
     #[error(transparent)]
     Launch(#[from] LaunchError),
 
+    /// A [`launch::gate::LaunchGate`] refused this instance. The reason is the
+    /// refusal as its author stated it: core adds no judgement of its own here,
+    /// and a launch that nothing refuses never reaches this variant.
+    #[error("instance {id} is not safe to launch: {reason}")]
+    LaunchRefused { id: InstanceId, reason: String },
+
     #[error("Instance {0} is already running")]
     AlreadyRunning(InstanceId),
 

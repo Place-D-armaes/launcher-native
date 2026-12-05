@@ -4,6 +4,7 @@ use thiserror::Error;
 
 pub mod args;
 pub mod arguments;
+pub(crate) mod gate;
 pub(crate) mod natives;
 pub(crate) mod prepare;
 pub(crate) mod resolved;

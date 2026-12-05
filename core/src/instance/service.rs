@@ -16,7 +16,10 @@ use crate::{
         error::InstanceError,
         event::InstanceEvent,
         init::install::{InstallContext, InstallRequest},
-        launch::{prepare, resolved},
+        launch::{
+            gate::LaunchGate,
+            prepare, resolved,
+        },
         model::{InstanceId, InstanceMod, InstanceRecord, NewInstance},
         mods::resolve_mods,
         registry::InstanceRegistry,
@@ -50,6 +53,7 @@ pub struct InstanceService {
     paths: Arc<LauncherPaths>,
     activity: Arc<InstanceActivity>,
     mod_index: Arc<instance::content::index::ModIndex>,
+    gate: Arc<dyn LaunchGate>,
     bus: EventBus,
 }
 
@@ -63,6 +67,7 @@ impl InstanceService {
         java_service: Arc<JavaService>,
         operations: Arc<OperationRegistry>,
         paths: Arc<LauncherPaths>,
+        gate: Arc<dyn LaunchGate>,
         bus: EventBus,
     ) -> Self {
         let store: Arc<dyn InstanceStore> = Arc::new(DbInstanceStore::new(Arc::clone(&db)));
@@ -84,6 +89,7 @@ impl InstanceService {
             mod_index: Arc::new(instance::content::index::ModIndex::with_tasks(
                 operations.tasks.clone(),
             )),
+            gate,
             bus,
         }
     }
@@ -515,6 +521,16 @@ impl InstanceService {
         let reservation = self.activity.reserve_launch(id)?;
 
         self.ensure_content_recovered(id).await?;
+
+        // The reservation is held when the gate answers: a refusal ends a launch
+        // that had already been admitted, and the guard above releases it.
+        if let Some(refusal) = self.gate.allow(id).await {
+            return Err(InstanceError::LaunchRefused {
+                id,
+                reason: refusal.reason,
+            });
+        }
+
         let rec = self.get_instance(id).await?;
         let settings = self.settings.effective(id).await?;
         let java_use = JavaUseGuard(Some(
@@ -671,6 +687,7 @@ impl InstanceService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instance::launch::gate::{AllowAllGate, GateRefusal};
     use futures::channel::oneshot;
     use std::{
         collections::HashMap,
@@ -881,5 +898,103 @@ mod tests {
             .unwrap();
         assert_eq!(links, 0);
         core.shutdown().await;
+    }
+
+    /// A gate that refuses every instance, standing in for a build whose last
+    /// sync did not finish.
+    struct RefuseEverything;
+
+    #[async_trait::async_trait]
+    impl LaunchGate for RefuseEverything {
+        async fn allow(&self, _instance: InstanceId) -> Option<GateRefusal> {
+            Some(GateRefusal {
+                reason: "client directory was not reconciled".into(),
+            })
+        }
+    }
+
+    async fn service_with_gate(
+        temp: &tempfile::TempDir,
+        gate: Arc<dyn LaunchGate>,
+    ) -> Arc<InstanceService> {
+        let paths = Arc::new(
+            LauncherPaths::resolve(&crate::Config {
+                root_override: Some(temp.path().into()),
+                ..crate::Config::init()
+            })
+            .await
+            .unwrap(),
+        );
+        let db = Arc::new(
+            Database::init(&format!(
+                "sqlite://{}",
+                temp.path().join("launch-gate.db").display()
+            ))
+            .await
+            .unwrap(),
+        );
+        let bus = EventBus::new(64);
+        let operations = Arc::new(OperationRegistry::new(bus.clone()));
+        let java = Arc::new(JavaService::new(
+            db.clone(),
+            bus.clone(),
+            paths.java_runtimes().clone(),
+        ));
+
+        Arc::new(InstanceService::new(
+            db.clone(),
+            Arc::new(SettingsService::new(db)),
+            java,
+            operations,
+            paths,
+            gate,
+            bus,
+        ))
+    }
+
+    #[async_std::test]
+    async fn a_refusing_gate_stops_a_launch_that_was_already_admitted() {
+        let temp = tempfile::tempdir().unwrap();
+        let service = service_with_gate(&temp, Arc::new(RefuseEverything)).await;
+        let record = service
+            .create(
+                "Fixture".into(),
+                "1.20.1".into(),
+                "fixture".into(),
+                "prism".into(),
+            )
+            .await
+            .unwrap();
+
+        match service.launch(record.id).await {
+            Err(InstanceError::LaunchRefused { id, reason }) => {
+                assert_eq!(id, record.id);
+                assert_eq!(reason, "client directory was not reconciled");
+            }
+            other => panic!("expected LaunchRefused, got {other:?}"),
+        }
+    }
+
+    #[async_std::test]
+    async fn an_allowing_gate_leaves_an_ordinary_instance_launch_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        let service = service_with_gate(&temp, Arc::new(AllowAllGate)).await;
+        let record = service
+            .create(
+                "Fixture".into(),
+                "1.20.1".into(),
+                "fixture".into(),
+                "prism".into(),
+            )
+            .await
+            .unwrap();
+
+        // The instance is not installed, so the launch fails further along its
+        // normal path; what matters here is that the gate added no refusal.
+        let outcome = service.launch(record.id).await;
+        assert!(
+            !matches!(outcome, Err(InstanceError::LaunchRefused { .. })),
+            "an allowing gate must not refuse an ordinary instance: {outcome:?}"
+        );
     }
 }

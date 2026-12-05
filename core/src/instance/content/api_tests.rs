@@ -214,6 +214,7 @@ async fn fixture_with_database(persistent: bool) -> Fixture {
         java,
         operations.clone(),
         paths.clone(),
+        Arc::new(crate::instance::launch::gate::AllowAllGate),
         bus,
     ));
     let record = instances
