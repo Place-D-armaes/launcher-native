@@ -10,6 +10,7 @@ use crate::{
     data::db::DbError,
     instance::model::InstanceId,
     operations::TaskError,
+    utils::files::FileError,
 };
 
 #[derive(Error, Debug)]
@@ -37,6 +38,22 @@ pub enum BuildError {
 
     #[error("build sync failed: {0}")]
     Sync(String),
+
+    /// A strict cleanup pass found something it must not delete on its own: a
+    /// symbolic link, or two entries that differ only in case. The path is the
+    /// one a host can show, relative to the client directory.
+    #[error("instance {instance} cannot be reconciled at {path}: {reason}")]
+    Unreconcilable {
+        instance: InstanceId,
+        path: String,
+        reason: String,
+    },
+
+    #[error("build sync for instance {instance} was cancelled")]
+    Cancelled { instance: InstanceId },
+
+    #[error(transparent)]
+    File(#[from] FileError),
 
     #[error("no build manifest for {0}")]
     NotFound(BuildKey),

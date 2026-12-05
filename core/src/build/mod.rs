@@ -23,8 +23,11 @@
 pub mod error;
 pub mod model;
 pub mod provider;
+pub(crate) mod cleanup;
 pub(crate) mod storage;
 pub mod verify;
 
+#[cfg(test)]
+mod cleanup_tests;
 #[cfg(test)]
 mod tests;

@@ -14,6 +14,7 @@ pub enum OperationStage {
     ScanInstances,
     DownloadContent,
     PublishContent,
+    CleanupFiles,
     InstallJava,
     ValidateJava,
 }
