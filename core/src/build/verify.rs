@@ -33,6 +33,10 @@ pub enum ManifestVerification {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum VerifyError {
+    /// The host never named a verification mode. No manifest is acceptable.
+    #[error("no manifest verification is configured")]
+    NotConfigured,
+
     #[error("manifest signature is invalid for build {build}")]
     Invalid { build: BuildKey },
 
@@ -65,6 +69,19 @@ pub struct Unverified;
 impl ManifestVerifier for Unverified {
     async fn verify(&self, manifest: &BuildManifest) -> Result<VerifiedManifest, VerifyError> {
         Ok(VerifiedManifest(manifest.clone()))
+    }
+}
+
+/// The verifier bootstrap installs when `Config::manifest_verification` is
+/// `None`: every entry point answers `VerifierNotConfigured`, and no manifest
+/// reaches cleanup or a client directory.
+#[derive(Debug, Clone, Default)]
+pub struct VerifierRefused;
+
+#[async_trait]
+impl ManifestVerifier for VerifierRefused {
+    async fn verify(&self, _manifest: &BuildManifest) -> Result<VerifiedManifest, VerifyError> {
+        Err(VerifyError::NotConfigured)
     }
 }
 

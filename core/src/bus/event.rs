@@ -1,5 +1,6 @@
 use crate::{
     account::event::AccountEvent,
+    build::event::BuildEvent,
     data::registry::operation::message::OperationMessage,
     instance::{event::InstanceEvent, options::model::OptionUpdateMessage, scan::ScanMessage},
     java::model::JavaEvent,
@@ -13,6 +14,7 @@ pub enum CoreEvent {
     Instance(InstanceEvent),
     Java(JavaEvent),
     Account(AccountEvent),
+    Build(BuildEvent),
 }
 
 impl From<OperationMessage> for CoreEvent {
@@ -48,5 +50,11 @@ impl From<JavaEvent> for CoreEvent {
 impl From<AccountEvent> for CoreEvent {
     fn from(value: AccountEvent) -> Self {
         CoreEvent::Account(value)
+    }
+}
+
+impl From<BuildEvent> for CoreEvent {
+    fn from(value: BuildEvent) -> Self {
+        CoreEvent::Build(value)
     }
 }

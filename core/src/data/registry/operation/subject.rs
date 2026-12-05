@@ -20,4 +20,7 @@ pub enum OperationSubject {
     ManagedValidation {
         installation: uuid::Uuid,
     },
+    BuildSync {
+        instance: InstanceId,
+    },
 }

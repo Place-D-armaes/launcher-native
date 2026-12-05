@@ -14,6 +14,21 @@
 //! ```compile_fail
 //! fn bypass(core: &sonata_launcher_core::GlobalState) { let _ = &core.services.accounts; }
 //! ```
+//! ```compile_fail
+//! fn bypass(core: &sonata_launcher_core::GlobalState) { let _ = &core.services.builds; }
+//! ```
+//! ```compile_fail
+//! use sonata_launcher_core::build::storage;
+//! ```
+//! ```compile_fail
+//! use sonata_launcher_core::build::sync;
+//! ```
+//! ```compile_fail
+//! use sonata_launcher_core::build::cleanup;
+//! ```
+//! ```compile_fail
+//! use sonata_launcher_core::instance::launch::gate;
+//! ```
 //! Registry/admission mutation is owned by services:
 //! ```compile_fail
 //! use sonata_launcher_core::data::registry::operation::OperationRegistry;

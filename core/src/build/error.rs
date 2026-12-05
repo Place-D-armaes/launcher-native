@@ -62,6 +62,9 @@ pub enum BuildError {
     Db(#[from] DbError),
 
     #[error(transparent)]
+    Instance(#[from] crate::instance::error::InstanceError),
+
+    #[error(transparent)]
     Task(#[from] TaskError),
 }
 

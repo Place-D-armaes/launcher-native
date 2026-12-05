@@ -20,14 +20,19 @@
 //! No provider wire shape reaches core: an adapter maps its own DTOs onto these
 //! forms, and a signature over a manifest is checked only through a verifier the
 //! host explicitly configured ([`verify::ManifestVerification`]).
+pub(crate) mod cleanup;
 pub mod error;
+pub mod event;
 pub mod model;
 pub mod provider;
-pub(crate) mod cleanup;
+pub mod service;
 pub(crate) mod storage;
+pub(crate) mod sync;
 pub mod verify;
 
 #[cfg(test)]
 mod cleanup_tests;
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;

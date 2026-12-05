@@ -8,6 +8,12 @@ use crate::{
         service::AccountService,
         vault::{CredentialVault, KeyringVault},
     },
+    build::{
+        service::BuildService,
+        verify::{
+            Ed25519Verifier, ManifestVerification, ManifestVerifier, Unverified, VerifierRefused,
+        },
+    },
     bus::EventBus,
     data::{
         config::{Config, DEFAULT_EVENTBUS_CAPACITY},
@@ -17,7 +23,7 @@ use crate::{
         registry::operation::OperationRegistry,
     },
     instance::{
-        launch::gate::AllowAllGate, options::service::OptionsService, service::InstanceService,
+        options::service::OptionsService, service::InstanceService,
         settings::service::SettingsService,
     },
     java::{
@@ -42,6 +48,7 @@ struct LauncherServices {
     modloaders: Arc<crate::modloader::catalog::ModloaderCatalog>,
     options: Arc<OptionsService>,
     accounts: Arc<AccountService>,
+    builds: Arc<BuildService>,
 }
 
 pub struct GlobalState {
@@ -70,6 +77,9 @@ pub enum AppError {
 
     #[error("failed to initialize Java service: {0}")]
     Java(#[from] crate::java::error::JavaError),
+
+    #[error("failed to configure manifest verification: {0}")]
+    ManifestVerification(#[from] crate::build::verify::VerifyError),
 }
 
 struct BootstrapReceiver(async_channel::Receiver<Result<GlobalState, AppError>>);
@@ -165,17 +175,34 @@ impl GlobalState {
             config.identity_provider.clone(),
         ));
 
+        // A host that never names a verification mode gets a service that
+        // refuses every manifest, not a silently trusting one.
+        let verifier: Arc<dyn ManifestVerifier> = match config.manifest_verification.as_ref() {
+            Some(ManifestVerification::Unverified) => Arc::new(Unverified),
+            Some(ManifestVerification::Ed25519 { public_key_hex }) => {
+                Arc::new(Ed25519Verifier::from_hex(public_key_hex)?)
+            }
+            None => Arc::new(VerifierRefused),
+        };
+        let builds = Arc::new(BuildService::new(
+            Arc::clone(&db),
+            Arc::clone(&paths),
+            bus.clone(),
+            Arc::clone(&operations),
+            Some(Arc::clone(&lease)),
+            verifier,
+        ));
+
         let instance_service = Arc::new(InstanceService::new(
             Arc::clone(&db),
             Arc::clone(&settings),
             Arc::clone(&java_service),
             Arc::clone(&operations),
             Arc::clone(&paths),
-            // The build subsystem replaces this with its own gate once it is
-            // wired; until then nothing refuses a launch for sync reasons.
-            Arc::new(AllowAllGate),
+            builds.launch_gate(),
             bus.clone(),
         ));
+        builds.connect_instances(Arc::clone(&instance_service));
 
         let instance_registry = instance_service.get_registry();
 
@@ -211,6 +238,7 @@ impl GlobalState {
                 operations.tasks.clone(),
             )),
             accounts,
+            builds,
         };
 
         // Background workers start only after every fallible bootstrap step.
@@ -385,6 +413,10 @@ impl GlobalState {
 
     pub fn accounts(&self) -> Arc<AccountService> {
         Arc::clone(&self.services.accounts)
+    }
+
+    pub fn builds(&self) -> Arc<BuildService> {
+        Arc::clone(&self.services.builds)
     }
 }
 
