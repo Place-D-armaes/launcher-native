@@ -20,6 +20,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use slug::slugify;
 
 use crate::{
     build::{
@@ -46,10 +47,14 @@ use crate::{
     instance::{
         download::sync::{SyncError, Syncer},
         install_jobs::InstallJobs,
-        launch::gate::{GateRefusal, LaunchGate},
-        model::InstanceId,
+        launch::{
+            gate::{GateRefusal, LaunchGate},
+            identity::LaunchIdentity,
+        },
+        model::{InstanceId, InstanceRecord},
         service::InstanceService,
     },
+    modloader::model::LoaderSpec,
     utils::{
         cancellation::Cancellation, download::destination::Destination, files::directory::Directory,
     },
@@ -122,6 +127,90 @@ impl BuildService {
     /// other's constructor. A sync does not use it.
     pub(crate) fn connect_instances(&self, instances: Arc<InstanceService>) {
         let _ = self.instances.set(instances);
+    }
+
+    /// Creates the instance a build owns and attaches the manifest to it. A
+    /// build key has exactly one installation: calling this again answers the
+    /// existing one, or `RequirementChanged` when the build now asks for another
+    /// game or loader.
+    ///
+    /// The host installs the game plumbing (`instances().install(id)`) with the
+    /// source this build declares, then reconciles client files through `sync`.
+    /// Provision deliberately stops at the association: install performs
+    /// network work and reports through its own operation, and a half-finished
+    /// install must not look like a provisioned build.
+    ///
+    /// This is the only path from a build to an instance. `InstanceService` is
+    /// reached through the field bootstrap fills in, never through a public
+    /// accessor, so a host holding `BuildService` cannot create a user instance
+    /// with it.
+    pub async fn provision(
+        self: &Arc<Self>,
+        provider: &dyn ManifestProvider,
+        build: &BuildKey,
+    ) -> BuildResult<BuildInstallation> {
+        let instances = self.instances_required()?;
+        let manifest = self.fetch(provider, build).await?;
+        let source = provider
+            .install_source(&manifest)
+            .await
+            .map_err(|error| BuildError::Sync(error.to_string()))?;
+
+        let existing_records = instances.list().await?;
+        if let Some(installation) = self.installation_for_build(build).await? {
+            let record = existing_records
+                .iter()
+                .find(|record| record.id == installation.instance)
+                .ok_or_else(|| {
+                    BuildError::Instance(crate::instance::error::InstanceError::NotFound(
+                        installation.instance,
+                    ))
+                })?;
+            self.require_same_requirement(record, &manifest)?;
+            return Ok(installation);
+        }
+
+        // A managed build owns `slugify(build key)`. The creation pipeline would
+        // otherwise silently pick a suffixed directory, and the next provision
+        // would not find the build where it claims it.
+        let claimed = slugify(build.as_str());
+        if let Some(record) = existing_records.iter().find(|record| record.dir == claimed) {
+            return Err(BuildError::DirConflict {
+                instance: record.id,
+            });
+        }
+
+        let loader = LoaderSpec {
+            kind: manifest.loader.kind,
+            version: (!manifest.loader.version.trim().is_empty())
+                .then(|| manifest.loader.version.clone()),
+        };
+        let record = instances
+            .create_with_loader(
+                build.as_str().to_string(),
+                manifest.game_version.clone(),
+                loader,
+                source.manifest_url.clone(),
+                source.meta_provider.to_string().to_ascii_lowercase(),
+            )
+            .await?;
+
+        let document = manifest_document_sha256(&manifest)?;
+        if let Err(error) = self.store.attach(record.id, &manifest, &document).await {
+            // A concurrent provision may have won the `build_key UNIQUE` race
+            // after our existence check. Drop our instance and answer the
+            // installation it created; anything else is a real failure.
+            let _ = instances.unregister(record.id).await;
+            if let Some(installation) = self.installation_for_build(build).await? {
+                return Ok(installation);
+            }
+            return Err(error.into());
+        }
+
+        self.bus.publish(BuildEvent::InstallationChanged {
+            instance: record.id,
+        });
+        self.installation_required(record.id).await
     }
 
     pub async fn installations(&self) -> BuildResult<Vec<BuildInstallation>> {
@@ -235,6 +324,22 @@ impl BuildService {
         })
     }
 
+    /// Launches a managed instance with a host identity. The instance service
+    /// still consults the gate, so a build that stopped being verified between
+    /// the host's last status and this call is refused there.
+    pub async fn launch(
+        self: &Arc<Self>,
+        instance: InstanceId,
+        identity: &LaunchIdentity,
+    ) -> std::result::Result<(), crate::instance::error::InstanceError> {
+        let instances = self.instances.get().ok_or_else(|| {
+            crate::instance::error::InstanceError::RunFailed(
+                "the build service has no instance service wired".into(),
+            )
+        })?;
+        instances.launch_with(instance, identity).await
+    }
+
     pub fn cancel_sync(&self, instance: InstanceId) {
         self.jobs.cancel(instance);
     }
@@ -247,9 +352,7 @@ impl BuildService {
         if let Ok(mut observed) = self.observed.lock() {
             observed.remove(&instance);
         }
-        let instances = self.instances.get().ok_or_else(|| {
-            BuildError::Sync("the build service has no instance service wired".into())
-        })?;
+        let instances = self.instances_required()?;
         instances.unregister(instance).await?;
         self.bus
             .publish(BuildEvent::InstallationChanged { instance });
@@ -377,6 +480,62 @@ impl BuildService {
             downloaded,
             bytes,
         })
+    }
+
+    fn instances_required(&self) -> BuildResult<&Arc<InstanceService>> {
+        self.instances.get().ok_or_else(|| {
+            BuildError::Sync("the build service has no instance service wired".into())
+        })
+    }
+
+    /// A build may be provisioned again only for the game and loader it was
+    /// installed on; changing either is a new build, not a silent mutation.
+    fn require_same_requirement(
+        &self,
+        record: &InstanceRecord,
+        manifest: &BuildManifest,
+    ) -> BuildResult<()> {
+        let expected = format!(
+            "{} {}{}",
+            record.version,
+            record.loader,
+            record
+                .loader_version
+                .as_deref()
+                .map(|version| format!(" {version}"))
+                .unwrap_or_default()
+        );
+        let found = format!(
+            "{} {}{}",
+            manifest.game_version,
+            manifest.loader.kind,
+            if manifest.loader.version.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" {}", manifest.loader.version)
+            }
+        );
+        if expected == found {
+            Ok(())
+        } else {
+            Err(BuildError::RequirementChanged {
+                instance: record.id,
+                expected,
+                found,
+            })
+        }
+    }
+
+    async fn installation_for_build(
+        &self,
+        build: &BuildKey,
+    ) -> BuildResult<Option<BuildInstallation>> {
+        Ok(self
+            .store
+            .installations()
+            .await?
+            .into_iter()
+            .find(|installation| installation.build == *build))
     }
 
     async fn installation_required(&self, instance: InstanceId) -> BuildResult<BuildInstallation> {

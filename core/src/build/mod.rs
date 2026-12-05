@@ -33,6 +33,8 @@ pub mod verify;
 #[cfg(test)]
 mod cleanup_tests;
 #[cfg(test)]
+mod provision_tests;
+#[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
 mod tests;

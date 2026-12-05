@@ -249,3 +249,218 @@ async fn compat_launch_stays_offline_default() {
     );
     core.shutdown().await;
 }
+
+// --- The unified-launcher compatibility contract -------------------------
+//
+// A specialized launcher and the unified launcher share this core. These tests
+// fail to compile, rather than misbehave at runtime, if an extension changes a
+// public shape the unified launcher already depends on.
+
+#[test]
+fn compat_accessor_types_stable() {
+    use sonata_launcher_core::{
+        account::service::AccountService,
+        build::service::BuildService,
+        instance::{
+            content::service::InstanceContentService, options::service::OptionsService,
+            service::InstanceService,
+        },
+        java::service::JavaService,
+        modloader::catalog::ModloaderCatalog,
+        version::catalog::VersionCatalog,
+    };
+    use std::sync::Arc;
+
+    let _: fn(&GlobalState) -> Arc<InstanceService> = GlobalState::instances;
+    let _: fn(&GlobalState) -> Arc<InstanceContentService> = GlobalState::content;
+    let _: fn(&GlobalState) -> Arc<JavaService> = GlobalState::java;
+    let _: fn(&GlobalState) -> Arc<VersionCatalog> = GlobalState::versions;
+    let _: fn(&GlobalState) -> Arc<ModloaderCatalog> = GlobalState::modloaders;
+    let _: fn(&GlobalState) -> Arc<OptionsService> = GlobalState::options;
+    let _: fn(&GlobalState) -> Arc<AccountService> = GlobalState::accounts;
+    let _: fn(&GlobalState) -> Arc<BuildService> = GlobalState::builds;
+    let _: fn(&GlobalState) -> OperationReconciliation = GlobalState::operations;
+}
+
+#[allow(dead_code)]
+fn compat_instance_record_has_no_new_fields(
+    record: sonata_launcher_core::instance::model::InstanceRecord,
+    new: sonata_launcher_core::instance::model::NewInstance,
+) {
+    use sonata_launcher_core::instance::model::{InstanceRecord, NewInstance};
+
+    // No `..`: an added field breaks this pattern and therefore the build.
+    let InstanceRecord {
+        id: _,
+        name: _,
+        dir: _,
+        version: _,
+        loader: _,
+        loader_version: _,
+        manifest_url: _,
+        meta_provider: _,
+    } = record;
+    let NewInstance {
+        name: _,
+        dir: _,
+        version: _,
+        loader: _,
+        loader_version: _,
+        manifest_url: _,
+        meta_provider: _,
+    } = new;
+}
+
+#[test]
+fn compat_enum_extension_is_safe() {
+    use sonata_launcher_core::{
+        build::event::BuildEvent,
+        bus::event::CoreEvent,
+        instance::model::InstanceId,
+        operations::{message::stage::OperationStage, OperationSubject},
+    };
+
+    // Existing consumers match with a wildcard; new variants must never break
+    // the exhaustiveness they already relied on.
+    let stage = OperationStage::DownloadBuild;
+    match stage {
+        _ => (),
+    }
+    let subject = OperationSubject::BuildSync {
+        instance: InstanceId::from(1),
+    };
+    // `InstanceId: Copy` keeps `OperationSubject: Copy`, which callers rely on.
+    fn assert_copy<T: Copy>(_: T) {}
+    assert_copy(subject);
+    let event: CoreEvent = CoreEvent::Build(BuildEvent::InstallationChanged {
+        instance: InstanceId::from(1),
+    });
+    match event {
+        _ => (),
+    }
+}
+
+#[test]
+fn compat_config_update_pattern() {
+    let config = Config {
+        root_override: None,
+        discover_java_on_startup: false,
+        ..Config::init()
+    };
+    assert!(!config.discover_java_on_startup);
+}
+
+#[async_std::test]
+async fn compat_shutdown_refuses_new_mutators() {
+    use async_trait::async_trait;
+    use chrono::{DateTime, Utc};
+    use sonata_launcher_core::{
+        account::{
+            error::AccountError,
+            model::{AccountId, AccountProfile, BanStatus, SessionKind, SessionUpdate},
+            provider::ProviderError,
+        },
+        build::{
+            error::BuildError,
+            model::{
+                BuildFile, BuildKey, BuildManifest, BuildPath, BuildTotals, CleanupRule,
+                JavaRequirement, LoaderRequirement,
+            },
+            provider::{InstallSource, ManifestProvider},
+            verify::ManifestVerification,
+        },
+        modloader::model::LoaderKind,
+        operations::TaskError,
+        version::provider::MetaProvider,
+    };
+
+    struct Provider(BuildManifest);
+
+    #[async_trait]
+    impl ManifestProvider for Provider {
+        async fn manifest(&self, build: &BuildKey) -> Result<BuildManifest, ProviderError> {
+            if self.0.build == *build {
+                Ok(self.0.clone())
+            } else {
+                Err(ProviderError::Transport("unknown build".into()))
+            }
+        }
+
+        async fn install_source(
+            &self,
+            _manifest: &BuildManifest,
+        ) -> Result<InstallSource, ProviderError> {
+            Ok(InstallSource {
+                meta_provider: MetaProvider::Prism,
+                manifest_url: "https://example.invalid/1.7.10.json".into(),
+            })
+        }
+    }
+
+    let manifest = BuildManifest {
+        build: BuildKey::new("server1").unwrap(),
+        game_version: "1.7.10".into(),
+        loader: LoaderRequirement {
+            kind: LoaderKind::Forge,
+            version: "10.13.4.1614".into(),
+        },
+        java: JavaRequirement {
+            majors: vec![8],
+            allow_newer: true,
+        },
+        totals: BuildTotals { files: 1, bytes: 4 },
+        files: vec![BuildFile {
+            path: BuildPath::new("mods/a.jar").unwrap(),
+            sha256: "0".repeat(64),
+            size: 4,
+            url: "https://example.invalid/mods/a.jar".into(),
+        }],
+        cleanup: vec![CleanupRule {
+            folder: BuildPath::new("mods").unwrap(),
+            strict: true,
+        }],
+        generated_at: DateTime::parse_from_rfc3339("2026-05-04T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc),
+        signature: None,
+    };
+    let provider = Provider(manifest.clone());
+
+    let root = tempfile::tempdir().unwrap();
+    let mut config = isolated_config(root.path());
+    config.manifest_verification = Some(ManifestVerification::Unverified);
+    let core = GlobalState::new(config).await.unwrap();
+    let installation = core
+        .builds()
+        .provision(&provider, &manifest.build)
+        .await
+        .unwrap();
+
+    core.shutdown().await;
+
+    match core.builds().sync(installation.instance, &provider).await {
+        Err(BuildError::Task(TaskError::ShuttingDown)) => {}
+        other => panic!("expected a shutdown refusal from sync, got {other:?}"),
+    }
+
+    let update = SessionUpdate {
+        profile: AccountProfile {
+            id: AccountId::from(1),
+            external_ref: "42".into(),
+            username: "Player".into(),
+            uuid: uuid::Uuid::nil(),
+            role: "PLAYER".into(),
+            donate_tier: None,
+            avatar_url: None,
+            ban: BanStatus::NotBanned,
+        },
+        kind: SessionKind::Anonymous,
+        access: None,
+        access_expires_at: None,
+        refresh: None,
+    };
+    match core.accounts().adopt(update).await {
+        Err(AccountError::Task(TaskError::ShuttingDown)) => {}
+        other => panic!("expected a shutdown refusal from adopt, got {other:?}"),
+    }
+}

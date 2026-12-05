@@ -60,7 +60,7 @@ pub(crate) fn shared_client() -> std::result::Result<&'static surf::Client, Http
 }
 
 pub(crate) fn request(url: &str) -> std::result::Result<surf::RequestBuilder, HttpError> {
-    request_with_policy(url, !cfg!(test))
+    request_with_policy(url, super::https_only())
 }
 
 pub(crate) fn request_with_policy(
@@ -74,6 +74,14 @@ pub(crate) fn request_with_policy(
 
 #[cfg(not(test))]
 fn is_blocked_ip(ip: IpAddr) -> bool {
+    if crate::utils::download::test_allows_loopback()
+        && match ip {
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => v6.is_loopback(),
+        }
+    {
+        return false;
+    }
     match ip {
         IpAddr::V4(v4) => {
             v4.is_loopback()
@@ -201,7 +209,7 @@ pub(crate) async fn read_response(
 
 pub async fn get_bytes(url: &str, limit: usize) -> Result<Vec<u8>> {
     let cancel = crate::utils::cancellation::Cancellation::new();
-    let https_only = !cfg!(test);
+    let https_only = super::https_only();
     let (response, _final_url) = super::stream::response(url, https_only, None, &cancel)
         .await
         .map_err(|error| DownloadError::Network(Box::new(error)))?;

@@ -366,7 +366,14 @@ impl From<sqlx::Error> for DbError {
             sqlx::Error::Database(db_err) => {
                 if db_err.is_unique_violation() {
                     DbError::Conflict(err)
-                } else if db_err.is_foreign_key_violation() {
+                } else if db_err.is_foreign_key_violation()
+                    || (db_err.code().as_deref() == Some("1811")
+                        && db_err.message().contains("FOREIGN KEY"))
+                {
+                    // `ON DELETE RESTRICT` is enforced by an internal trigger,
+                    // which SQLite reports as SQLITE_CONSTRAINT_TRIGGER (1811)
+                    // rather than SQLITE_CONSTRAINT_FOREIGNKEY. The message
+                    // keeps a user `RAISE(ABORT, ...)` from being misread.
                     DbError::ForeignKey(err)
                 } else {
                     DbError::Db(err)

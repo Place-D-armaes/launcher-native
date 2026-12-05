@@ -30,7 +30,7 @@ impl JsonClient {
     }
 
     pub fn get(&self, url: surf::Url) -> Result<surf::RequestBuilder, JsonRequestError> {
-        http::validate_url(&url, !cfg!(test)).map_err(map_http_error)?;
+        http::validate_url(&url, crate::utils::download::https_only()).map_err(map_http_error)?;
         Ok(self.client()?.get(url).header("User-Agent", USER_AGENT))
     }
 
@@ -39,7 +39,7 @@ impl JsonClient {
         url: surf::Url,
         body: &impl serde::Serialize,
     ) -> Result<surf::RequestBuilder, JsonRequestError> {
-        http::validate_url(&url, !cfg!(test)).map_err(map_http_error)?;
+        http::validate_url(&url, crate::utils::download::https_only()).map_err(map_http_error)?;
         let payload = serde_json::to_vec(body)?;
         Ok(self
             .client()?

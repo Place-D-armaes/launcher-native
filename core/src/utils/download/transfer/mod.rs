@@ -129,10 +129,14 @@ async fn download_to(
 
         let result = async {
             const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-            let (mut response, final_url) =
-                stream::response(url, !cfg!(test), Some("SonataLauncher/0.1"), cancel)
-                    .await
-                    .map_err(map_stream_error)?;
+            let (mut response, final_url) = stream::response(
+                url,
+                crate::utils::download::https_only(),
+                Some("SonataLauncher/0.1"),
+                cancel,
+            )
+            .await
+            .map_err(map_stream_error)?;
             let directory = target.clone();
             let (temporary, mut output) = task::spawn_blocking(move || directory.stage()).await?;
             let length = expected_size

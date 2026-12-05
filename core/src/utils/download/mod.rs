@@ -29,6 +29,24 @@ pub mod sweep;
 #[cfg(test)]
 mod tests;
 
+/// The test-only escape hatch an integration test sets to talk to a local mock
+/// server. Unit tests are already exempt through `cfg!(test)`; a shipped binary
+/// left unset stays HTTPS-only and refuses loopback destinations.
+pub const TEST_LOCAL_HTTP: &str = "SONATA_TEST_ALLOW_LOCAL_HTTP";
+
+/// Whether this process refuses plain HTTP downloads.
+pub(crate) fn https_only() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    !matches!(std::env::var(TEST_LOCAL_HTTP).as_deref(), Ok("1"))
+}
+
+/// Whether a test explicitly allowed a loopback destination over HTTP.
+pub(crate) fn test_allows_loopback() -> bool {
+    matches!(std::env::var(TEST_LOCAL_HTTP).as_deref(), Ok("1"))
+}
+
 pub const MAX_REDIRECT_COUNT: usize = 20;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -40,7 +58,7 @@ pub const ONESHOT_TIMEOUT: Duration = Duration::from_secs(60);
 pub async fn download(url: String) -> Result<Vec<u8>> {
     timeout(ONESHOT_TIMEOUT, async {
         let (response, final_url) =
-            stream::response(&url, !cfg!(test), None, &Cancellation::new()).await?;
+            stream::response(&url, https_only(), None, &Cancellation::new()).await?;
         http::read_response(response, MAX_MANIFEST_BYTES)
             .await
             .map_err(|error| match error {
@@ -86,7 +104,7 @@ pub(crate) async fn download_manifest_bytes(url: &str) -> Result<Vec<u8>> {
 
     let (response, final_url) = Box::pin(stream::response(
         url,
-        !cfg!(test),
+        https_only(),
         None,
         &Cancellation::new(),
     ))
@@ -232,7 +250,7 @@ impl<T: Downloadable + Send + Sync + 'static> Download<T> {
     ) -> Result<()> {
         const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
         let (mut response, url) =
-            stream::response(object.get_url(), !cfg!(test), None, cancel).await?;
+            stream::response(object.get_url(), https_only(), None, cancel).await?;
         tracing::debug!(name = %object.get_name(), url = %http::diagnostic_url(url.as_str()), "downloading");
 
         let length = object

@@ -329,6 +329,60 @@ async fn constraint_mapping_uses_database_metadata_and_keeps_sql_source() {
 }
 
 #[async_std::test]
+async fn delete_restrict_is_typed_as_a_foreign_key_refusal() {
+    // SQLite enforces `ON DELETE RESTRICT` through an internal trigger and
+    // reports SQLITE_CONSTRAINT_TRIGGER (1811), not FOREIGNKEY (787). The
+    // conversion still answers the typed refusal, and a user `RAISE(ABORT)`
+    // with an unrelated message remains an ordinary database error.
+    let db = super::Database::init("sqlite::memory:").await.unwrap();
+    sqlx::query("CREATE TABLE q07_owner (id INTEGER PRIMARY KEY)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TABLE q07_kept (
+            owner INTEGER REFERENCES q07_owner(id) ON DELETE RESTRICT
+        )",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO q07_owner VALUES (1)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO q07_kept VALUES (1)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let refused = sqlx::query("DELETE FROM q07_owner WHERE id = 1")
+        .execute(&db.pool)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        super::DbError::from(refused),
+        super::DbError::ForeignKey(_)
+    ));
+
+    sqlx::query(
+        "CREATE TRIGGER q07_raise BEFORE DELETE ON q07_kept
+         BEGIN SELECT RAISE(ABORT, 'policy refusal'); END",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let raised = sqlx::query("DELETE FROM q07_kept WHERE owner = 1")
+        .execute(&db.pool)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        super::DbError::from(raised),
+        super::DbError::Db(_)
+    ));
+}
+
+#[async_std::test]
 async fn accounts_upgrade_adds_profiles_and_challenges_over_applied_migrations() {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
     for migration in sqlx::migrate!("./migrations")
@@ -733,9 +787,9 @@ async fn a_build_installation_restricts_its_instance_and_shares_its_key() {
     assert!(matches!(shared, super::DbError::Conflict(_)));
 
     // An attached instance is not deletable while the attachment stands. A
-    // `RESTRICT` refusal is the engine enforcing the FK, but sqlx recognizes only
-    // a plain foreign-key violation as one, so core sees it as a database error
-    // carrying the engine's own words.
+    // `RESTRICT` refusal is the engine enforcing the FK through an internal
+    // trigger (SQLITE_CONSTRAINT_TRIGGER), which core maps back to the typed
+    // foreign-key refusal so `unregister` and `deprovision` can tell them apart.
     let refused = sqlx::query("DELETE FROM instances WHERE id=1")
         .execute(&db.pool)
         .await
@@ -747,7 +801,7 @@ async fn a_build_installation_restricts_its_instance_and_shares_its_key() {
     assert!(message.contains("FOREIGN KEY"), "{refused:?}");
     assert!(matches!(
         super::DbError::from(refused),
-        super::DbError::Db { .. }
+        super::DbError::ForeignKey(_)
     ));
     sqlx::query("DELETE FROM build_installations WHERE instance_id=1")
         .execute(&db.pool)
