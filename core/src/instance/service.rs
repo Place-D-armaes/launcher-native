@@ -16,10 +16,7 @@ use crate::{
         error::InstanceError,
         event::InstanceEvent,
         init::install::{InstallContext, InstallRequest},
-        launch::{
-            gate::LaunchGate,
-            prepare, resolved,
-        },
+        launch::{gate::LaunchGate, prepare, resolved},
         model::{InstanceId, InstanceMod, InstanceRecord, NewInstance},
         mods::resolve_mods,
         registry::InstanceRegistry,

@@ -1,8 +1,4 @@
-use std::{
-    fs,
-    path::Path,
-    sync::Arc,
-};
+use std::{fs, path::Path, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use tempfile::TempDir;
@@ -89,16 +85,11 @@ fn manifest(files: &[&str], cleanup: &[(&str, bool)]) -> BuildManifest {
 }
 
 fn operation() -> OperationHandle {
-    OperationRegistry::new(EventBus::new(16)).begin(
-        "cleanup".into(),
-        vec![OperationStage::CleanupFiles],
-    )
+    OperationRegistry::new(EventBus::new(16))
+        .begin("cleanup".into(), vec![OperationStage::CleanupFiles])
 }
 
-fn reconcile(
-    client: &Arc<Directory>,
-    manifest: &BuildManifest,
-) -> Result<usize, BuildError> {
+fn reconcile(client: &Arc<Directory>, manifest: &BuildManifest) -> Result<usize, BuildError> {
     cleanup::reconcile(
         instance(),
         client,
@@ -115,7 +106,11 @@ fn strict_folder_loses_foreign_files_and_keeps_declared_ones() {
     let root = temp.path().join("client");
     write(&root, "mods/tweaks.jar", "declared");
     write(&root, "mods/evil.jar", "foreign");
-    write(&root, "mods/sub/keep.txt", "a folder is not cleanup's to remove");
+    write(
+        &root,
+        "mods/sub/keep.txt",
+        "a folder is not cleanup's to remove",
+    );
     write(&root, "mods/.sonata-staging", "core staging");
     write(&root, "mods/.launcher-content.lock", "layout lock");
 

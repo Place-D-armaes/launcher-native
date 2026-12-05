@@ -71,12 +71,7 @@ fn declared_under(manifest: &BuildManifest, folder: &str) -> HashSet<String> {
         .iter()
         .filter_map(|file| {
             let rest = file.path.as_str().strip_prefix(prefix.as_str())?;
-            Some(
-                rest.split('/')
-                    .next()
-                    .unwrap_or(rest)
-                    .to_string(),
-            )
+            Some(rest.split('/').next().unwrap_or(rest).to_string())
         })
         .collect()
 }
@@ -97,7 +92,8 @@ fn undeclared(
     let mut foreign: Vec<(Arc<Directory>, OsString)> = Vec::new();
 
     for rule in manifest.cleanup.iter().filter(|rule| rule.strict) {
-        let folder = match client.open_optional(Path::new(rule.folder.as_str()))
+        let folder = match client
+            .open_optional(Path::new(rule.folder.as_str()))
             .map_err(file_error)?
         {
             Some(folder) => folder,
@@ -199,5 +195,7 @@ fn file_error(error: io::Error) -> BuildError {
 }
 
 fn cancelled(cancel: &Cancellation, instance: InstanceId) -> BuildResult<()> {
-    cancel.check().map_err(|_| BuildError::Cancelled { instance })
+    cancel
+        .check()
+        .map_err(|_| BuildError::Cancelled { instance })
 }
