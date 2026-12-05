@@ -1,19 +1,34 @@
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 use thiserror::Error;
 
 pub mod args;
 pub mod arguments;
 pub(crate) mod gate;
+pub mod identity;
+#[cfg(test)]
+mod identity_tests;
 pub(crate) mod natives;
 pub(crate) mod prepare;
 pub(crate) mod resolved;
 pub mod traits;
 
+/// How much ticket life a launch must still have immediately before spawning.
+pub(crate) const SPAWN_MARGIN: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Error)]
 pub enum LaunchError {
     #[error(transparent)]
     Arguments(#[from] arguments::ArgumentError),
+
+    #[error("invalid server address: {0:?}")]
+    Server(String),
+
+    #[error("launch ticket expired before spawn ({0} s remaining)")]
+    TicketExpired(i64),
+
+    #[error("launch ticket expires in {0} s: too little time to spawn the client")]
+    TicketTooClose(i64),
 
     #[error("classpath contains the platform path separator: {0}")]
     ClasspathSeparator(String),

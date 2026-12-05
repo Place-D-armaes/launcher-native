@@ -1,5 +1,6 @@
-use std::{str::FromStr, sync::Arc};
+use std::{str::FromStr, sync::Arc, time::Duration};
 
+use chrono::Utc;
 use slug::slugify;
 
 use crate::{
@@ -16,7 +17,10 @@ use crate::{
         error::InstanceError,
         event::InstanceEvent,
         init::install::{InstallContext, InstallRequest},
-        launch::{gate::LaunchGate, prepare, resolved},
+        launch::{
+            gate::LaunchGate, identity::LaunchIdentity, prepare, resolved, LaunchError,
+            SPAWN_MARGIN,
+        },
         model::{InstanceId, InstanceMod, InstanceRecord, NewInstance},
         mods::resolve_mods,
         registry::InstanceRegistry,
@@ -481,7 +485,18 @@ impl InstanceService {
         Ok(())
     }
 
+    /// Launches with the identity today's launcher has always used: the offline
+    /// `Player`, no ticket and no auto-join.
     pub async fn launch(&self, id: InstanceId) -> Result<()> {
+        self.launch_with(id, &LaunchIdentity::default()).await
+    }
+
+    /// Launches with a host-supplied identity. A ticket whose expiry has passed
+    /// is refused before a reservation is taken; one that cannot survive the
+    /// spawn margin is refused immediately before the process would start.
+    pub async fn launch_with(&self, id: InstanceId, identity: &LaunchIdentity) -> Result<()> {
+        check_ticket(identity, Utc::now(), None)?;
+
         struct JavaUseGuard(Option<crate::java::managed::process::JavaUse>);
         impl JavaUseGuard {
             fn child_pin(&self) -> std::io::Result<crate::utils::process_pin::ProcessPin> {
@@ -566,11 +581,19 @@ impl InstanceService {
             ));
             let mut command = match instance::init::storage::load(&self.db, id).await? {
                 Some(profile) => {
-                    resolved::prepare(&rec, &settings, &java, &self.paths, profile).await?
+                    resolved::prepare(&rec, &settings, &java, &self.paths, profile, identity)
+                        .await?
                 }
                 None if rec.loader == LoaderKind::Vanilla => {
-                    prepare::prepare_command(&rec, &settings, &java, &self.paths, self.db.clone())
-                        .await?
+                    prepare::prepare_command(
+                        &rec,
+                        &settings,
+                        &java,
+                        &self.paths,
+                        self.db.clone(),
+                        identity,
+                    )
+                    .await?
                 }
                 None => return Err(InstanceError::NotInstalled(id)),
             };
@@ -579,6 +602,7 @@ impl InstanceService {
                 .map_err(crate::instance::launch::LaunchError::Retention)?;
             command.retain_runtime(runtime_pin.disarm());
             command.retain_runtime(java_pin);
+            check_ticket(identity, Utc::now(), Some(SPAWN_MARGIN))?;
             let (child, natives) = resolved::spawn(command)?;
             reservation.commit_with_natives(child, natives);
 
@@ -679,6 +703,25 @@ impl InstanceService {
             .await?
             .ok_or(InstanceError::JavaRuntimeMissing(java_id))
     }
+}
+
+fn check_ticket(
+    identity: &LaunchIdentity,
+    now: chrono::DateTime<Utc>,
+    margin: Option<Duration>,
+) -> Result<()> {
+    let Some(remaining) = identity.remaining_seconds(now) else {
+        return Ok(());
+    };
+    if identity.is_expired(now) {
+        return Err(LaunchError::TicketExpired(remaining).into());
+    }
+    if let Some(margin) = margin {
+        if remaining < margin.as_secs() as i64 {
+            return Err(LaunchError::TicketTooClose(remaining).into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -970,6 +1013,40 @@ mod tests {
             }
             other => panic!("expected LaunchRefused, got {other:?}"),
         }
+    }
+
+    #[async_std::test]
+    async fn an_expired_ticket_is_refused_before_the_instance_is_reserved() {
+        let temp = tempfile::tempdir().unwrap();
+        let service = service_with_gate(&temp, Arc::new(AllowAllGate)).await;
+        let identity = LaunchIdentity::ticket(
+            "Player",
+            uuid::Uuid::new_v4(),
+            crate::utils::secret::SecretString::new("expired-ticket"),
+            Duration::from_secs(0),
+            None,
+        );
+
+        match service.launch_with(InstanceId::from(404), &identity).await {
+            Err(InstanceError::Launch(LaunchError::TicketExpired(_))) => {}
+            other => panic!("expected TicketExpired, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_ticket_that_cannot_survive_the_spawn_margin_is_refused() {
+        let identity = LaunchIdentity::ticket(
+            "Player",
+            uuid::Uuid::new_v4(),
+            crate::utils::secret::SecretString::new("short-ticket"),
+            Duration::from_secs(5),
+            None,
+        );
+        match check_ticket(&identity, Utc::now(), Some(SPAWN_MARGIN)) {
+            Err(InstanceError::Launch(LaunchError::TicketTooClose(_))) => {}
+            other => panic!("expected TicketTooClose, got {other:?}"),
+        }
+        assert!(check_ticket(&LaunchIdentity::default(), Utc::now(), Some(SPAWN_MARGIN)).is_ok());
     }
 
     #[async_std::test]

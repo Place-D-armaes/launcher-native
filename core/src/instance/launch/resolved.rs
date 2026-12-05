@@ -1,5 +1,6 @@
 use super::{
-    args::offline_uuid, arguments, natives::NativeDirectory, traits::StartupTraits, LaunchError,
+    arguments, identity::LaunchIdentity, natives::NativeDirectory, traits::StartupTraits,
+    LaunchError,
 };
 use crate::{
     data::layout::LauncherPaths,
@@ -75,6 +76,7 @@ pub async fn prepare(
     java: &JavaRuntime,
     paths: &LauncherPaths,
     profile: InstalledProfile,
+    identity: &LaunchIdentity,
 ) -> Result<LaunchCommand> {
     if profile.minecraft != rec.version
         || profile.loader.kind != rec.loader
@@ -94,7 +96,7 @@ pub async fn prepare(
     if !profile.libraries_root.as_os_str().is_empty() {
         files::relative(&profile.libraries_root)?;
     }
-    prepare_command(rec, settings, java, paths, profile, false).await
+    prepare_command(rec, settings, java, paths, profile, false, identity).await
 }
 
 pub(super) async fn prepare_legacy(
@@ -104,6 +106,7 @@ pub(super) async fn prepare_legacy(
     paths: &LauncherPaths,
     manifest: Value,
     libs: Vec<LibInfo>,
+    identity: &LaunchIdentity,
 ) -> Result<LaunchCommand> {
     let majors = crate::version::provider::java_majors(&manifest);
     let policy = JavaPolicy {
@@ -144,7 +147,7 @@ pub(super) async fn prepare_legacy(
         artifacts,
         metadata: Vec::new(),
     };
-    prepare_command(rec, settings, java, paths, profile, true).await
+    prepare_command(rec, settings, java, paths, profile, true, identity).await
 }
 
 async fn prepare_command(
@@ -154,6 +157,7 @@ async fn prepare_command(
     paths: &LauncherPaths,
     profile: InstalledProfile,
     legacy: bool,
+    identity: &LaunchIdentity,
 ) -> Result<LaunchCommand> {
     let game = files::child(paths.instances(), Path::new(&rec.dir))?;
 
@@ -246,8 +250,8 @@ async fn prepare_command(
     let library_dir = dunce::simplified(&maven);
     let natives_dir = dunce::simplified(natives.as_ref());
     let mut variables = HashMap::from([
-        ("auth_player_name".into(), "Player".into()),
-        ("auth_uuid".into(), offline_uuid("Player")),
+        ("auth_player_name".into(), String::new()),
+        ("auth_uuid".into(), String::new()),
         ("auth_access_token".into(), String::new()),
         ("auth_session".into(), String::new()),
         ("clientid".into(), String::new()),
@@ -288,7 +292,8 @@ async fn prepare_command(
         ("launcher_version".into(), env!("CARGO_PKG_VERSION").into()),
     ]);
 
-    let context = RuleContext::host();
+    let mut context = RuleContext::host();
+    identity.apply(&mut variables, &mut context)?;
 
     let jvm = profile
         .manifest
@@ -318,6 +323,25 @@ async fn prepare_command(
             None => Vec::new(),
         },
     };
+
+    let modern_arguments = profile.manifest.get("arguments").is_some();
+    if modern_arguments {
+        // The manifest decides whether quick play is used; the variables exist
+        // either way so a rule-gated `${quickPlayMultiplayer}` never becomes an
+        // unknown placeholder, and an identity without a server resolves it to
+        // the empty string.
+        let address = identity
+            .server()
+            .map(|server| server.address())
+            .unwrap_or_default();
+        variables.insert("quickPlayMultiplayer".into(), address);
+        variables.insert("quickPlaySingleplayer".into(), String::new());
+        variables.insert("quickPlayPath".into(), String::new());
+        context.features.insert(
+            "is_quick_play_multiplayer".into(),
+            identity.server().is_some(),
+        );
+    }
 
     let mut args = vec![
         format!("-Xms{}M", settings.memory_min),
@@ -400,6 +424,20 @@ async fn prepare_command(
     args.push(main_class.into());
 
     args.extend(arguments::flatten(&game_args, &context, &variables).map_err(LaunchError::from)?);
+
+    // A 1.7.10 manifest flattens `minecraftArguments` and has no rule-gated
+    // quick-play argument after it; the legacy client only understands the
+    // server on the command line.
+    if !modern_arguments {
+        if let Some(server) = identity.server() {
+            if !args.iter().any(|arg| arg == "--server") {
+                args.push("--server".into());
+                args.push(server.host().to_string());
+                args.push("--port".into());
+                args.push(server.port().to_string());
+            }
+        }
+    }
 
     Ok(LaunchCommand {
         java: dunce::simplified(Path::new(&java.exec_path)).to_path_buf(),
@@ -648,9 +686,16 @@ mod forge_ignore_tests {
             classpath: false,
             native: true,
         }];
-        let command = prepare(&rec, &settings, &java, &paths, installed.clone())
-            .await
-            .unwrap();
+        let command = prepare(
+            &rec,
+            &settings,
+            &java,
+            &paths,
+            installed.clone(),
+            &LaunchIdentity::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(
             std::fs::read(command.natives.as_ref().join("fixture-native")).unwrap(),
             b"fixture bytes"
@@ -658,9 +703,16 @@ mod forge_ignore_tests {
         let previous = command.natives.as_ref().join("fixture-native");
         let mut corrupt = installed.clone();
         corrupt.artifacts[0].sha1 = "0".repeat(40);
-        assert!(prepare(&rec, &settings, &java, &paths, corrupt)
-            .await
-            .is_err());
+        assert!(prepare(
+            &rec,
+            &settings,
+            &java,
+            &paths,
+            corrupt,
+            &LaunchIdentity::default()
+        )
+        .await
+        .is_err());
 
         let sibling = maven.join("original-bundle");
         std::fs::rename(&bundle, &sibling).unwrap();
@@ -674,9 +726,16 @@ mod forge_ignore_tests {
             .status()
             .unwrap()
             .success());
-        assert!(prepare(&rec, &settings, &java, &paths, installed)
-            .await
-            .is_err());
+        assert!(prepare(
+            &rec,
+            &settings,
+            &java,
+            &paths,
+            installed,
+            &LaunchIdentity::default()
+        )
+        .await
+        .is_err());
         assert_eq!(std::fs::read(previous).unwrap(), b"fixture bytes");
         assert!(sibling.join("native.jar").is_file());
     }
@@ -717,7 +776,15 @@ mod forge_ignore_tests {
             source: Default::default(),
         };
         assert!(matches!(
-            prepare(&rec, &settings, &java, &paths, profile()).await,
+            prepare(
+                &rec,
+                &settings,
+                &java,
+                &paths,
+                profile(),
+                &LaunchIdentity::default()
+            )
+            .await,
             Err(InstanceError::Launch(
                 LaunchError::IncompatibleJavaVersion { actual: 21, .. }
             ))
@@ -732,7 +799,15 @@ mod forge_ignore_tests {
             .into(),
         );
         assert!(matches!(
-            prepare(&rec, &settings, &java, &paths, profile()).await,
+            prepare(
+                &rec,
+                &settings,
+                &java,
+                &paths,
+                profile(),
+                &LaunchIdentity::default()
+            )
+            .await,
             Err(InstanceError::Launch(
                 LaunchError::IncompatibleJavaArchitecture { .. }
             ))
@@ -784,7 +859,15 @@ mod forge_ignore_tests {
             source: Default::default(),
         };
         assert!(matches!(
-            prepare(&rec, &settings, &java, &paths, profile()).await,
+            prepare(
+                &rec,
+                &settings,
+                &java,
+                &paths,
+                profile(),
+                &LaunchIdentity::default()
+            )
+            .await,
             Err(InstanceError::Launch(LaunchError::Natives(_)))
         ));
         assert_eq!(std::fs::read_dir(&other).unwrap().count(), 1);
@@ -861,6 +944,7 @@ mod forge_ignore_tests {
             &paths,
             manifest.clone(),
             vec![lib.clone()],
+            &LaunchIdentity::default(),
         )
         .await
         .unwrap();
@@ -887,6 +971,7 @@ mod forge_ignore_tests {
                 }],
                 metadata: Vec::new(),
             },
+            &LaunchIdentity::default(),
         )
         .await
         .unwrap();
@@ -907,9 +992,17 @@ mod forge_ignore_tests {
         let mut raw = manifest;
         raw.as_object_mut().unwrap().remove("arguments");
         raw["minecraftArguments"] = json!(r#"--note "one value" --player ${auth_player_name}"#);
-        let command = prepare_legacy(&rec, &settings, &java, &paths, raw, vec![lib])
-            .await
-            .unwrap();
+        let command = prepare_legacy(
+            &rec,
+            &settings,
+            &java,
+            &paths,
+            raw,
+            vec![lib],
+            &LaunchIdentity::default(),
+        )
+        .await
+        .unwrap();
         assert!(command.args.ends_with(&[
             "--note".into(),
             "one value".into(),
@@ -1018,6 +1111,7 @@ mod forge_ignore_tests {
                 }],
                 metadata: Vec::new(),
             },
+            &LaunchIdentity::default(),
         )
         .await
         .unwrap();

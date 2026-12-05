@@ -2,6 +2,7 @@
 use sonata_launcher_core::{
     instance::{
         error::{InitError, InstanceError, ManifestError},
+        launch::identity::LaunchIdentity,
         settings::SettingsPatch,
     },
     java::managed::{ManagedInstallationsReport, ManagedJavaErrorKind},
@@ -210,4 +211,41 @@ async fn isolated_consumer_uses_facades_reports_and_cooperative_shutdown() {
         id
     }
     let _ = same_identity;
+}
+
+#[async_std::test]
+async fn compat_launch_stays_offline_default() {
+    let root = tempfile::tempdir().unwrap();
+    let core = GlobalState::new(isolated_config(root.path()))
+        .await
+        .unwrap();
+    let instance = core
+        .instances()
+        .create(
+            "Offline fixture".into(),
+            "1.20.1".into(),
+            "https://example.invalid/manifest".into(),
+            "prism".into(),
+        )
+        .await
+        .unwrap();
+
+    // `launch(id)` is the offline default, byte-for-byte: an uninstalled
+    // instance fails the same way whether the host names the default identity
+    // or lets core supply it.
+    let plain = core.instances().launch(instance.id).await;
+    let named = core
+        .instances()
+        .launch_with(instance.id, &LaunchIdentity::default())
+        .await;
+    assert_eq!(
+        format!("{plain:?}"),
+        format!("{named:?}"),
+        "the default identity must reproduce launch(id) exactly"
+    );
+    assert!(
+        !matches!(plain, Err(InstanceError::LaunchRefused { .. })),
+        "the offline default is never refused by an identity check: {plain:?}"
+    );
+    core.shutdown().await;
 }

@@ -5,6 +5,7 @@ use crate::{
     instance::{
         download::{libs::linked_libs_at, manifest::load_or_fetch},
         error::InstanceError,
+        launch::identity::LaunchIdentity,
         model::InstanceRecord,
         settings::EffectiveSettings,
         Result,
@@ -18,9 +19,10 @@ pub(crate) async fn prepare_command(
     java: &JavaRuntime,
     paths: &LauncherPaths,
     db: Arc<Database>,
+    identity: &LaunchIdentity,
 ) -> Result<super::resolved::LaunchCommand> {
     let (manifest, libs) = legacy_inputs(rec, paths, db).await?;
-    super::resolved::prepare_legacy(rec, settings, java, paths, manifest, libs).await
+    super::resolved::prepare_legacy(rec, settings, java, paths, manifest, libs, identity).await
 }
 
 async fn legacy_inputs(

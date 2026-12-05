@@ -159,6 +159,7 @@ async fn asset_index_install_publication_matches_prepared_game_id_after_restart(
         },
         &paths,
         profile.clone(),
+        &crate::instance::launch::identity::LaunchIdentity::default(),
     )
     .await
     .unwrap();
