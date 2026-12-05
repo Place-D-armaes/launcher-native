@@ -24,21 +24,26 @@
 | `b45ebc9` | `build/`: `BuildKey`/`BuildPath`/`BuildFile`/`CleanupRule`/`BuildManifest` с `validate()` и `revision()`, канонические байты, `Unverified`/`Ed25519Verifier`, type-state `VerifiedManifest`, `ManifestProvider`, `Config.manifest_verification` |
 | `f73572a` | `0018_build_installations.sql` + приватный `DbBuildStore`, 11 новых `.sqlx`-метаданных без шума в существующих |
 | `b5313e4` | Компилированный вывод вынесен на scratch-диск, тонкий dev-профиль, `docs/BUILD.md` |
+| `47c9f51` | `instance::launch::gate` (`LaunchGate`/`GateRefusal`/`AllowAllGate`) + `InstanceError::LaunchRefused`; гейт спрашивается после `ensure_content_recovered` и до Java retention |
+| `0eb4c8d` | `build/cleanup.rs`: strict-очистка папок только через held `Directory`, не следует по ссылкам, щадит `.sonata-*`/`.launcher-content.lock`/staged `.part`, коллизии регистра — отказ |
+| `97cdde0` | `BuildService` (`sync`/`sync_status`/`installations`/`deprovision`/`cancel_sync`/`launch_gate`), SHA-256 сверка + докачка через `Syncer`, `BuildEvent`, `BuildSync` subject, стадии `CleanupFiles`/`DownloadBuild`, bootstrap-подключение гейта |
+| `f7bd772` | rustfmt по изменениям сборок и гейта |
 
 ## Текущее состояние ворот
 
-879 lib-тестов (6 `#[ignore]`) + 2 + 1 + 5 интеграционных + 33 doctests, 0 падений.
+891 lib-тест (6 `#[ignore]`) + 2 + 1 + 5 интеграционных + 38 doctests, 0 падений.
 Известные шумы, не наши: предупреждение `unused import: ffi::OsStr` в
 `core/src/utils/files/placement.rs` (вендоренный бейслайн) и 2–3 флэка в
 `utils::files::concurrency_observation` (падают и на чистом checkout).
 
 ## В работе
 
-- Шаг §G 8: `BuildService`, `build/cleanup.rs` (strict-очистка), `build/sync.rs` (SHA-256 сверка +
-  докачка через существующий `Syncer`), `instance/launch/gate.rs` (`LaunchGate`, `AllowAllGate`),
-  `OperationSubject::BuildSync`, стадии `CleanupFiles`/`DownloadBuild`, `BuildEvent` на шине.
-- Далее: §G 9 `LaunchIdentity`, §G 10 provision managed-сборок, compat-тесты `tests/public_api.rs`,
-  затем приложение `app/` на Iced + Luminate и mock-бэкенд по `API_SPEC.md`.
+- Шаг §G 8 закрыт: гейт, strict-очистка, сверка/докачка и проводка `BuildService` в `GlobalState`
+  закоммичены; `builds()` доступен хосту, `Config::manifest_verification = None` даёт `VerifierRefused`.
+- Далее: §G 9 `LaunchIdentity`, `launch_with`, серверные аргументы/`quickPlayMultiplayer` и проверки
+  тикета; §G 10 `provision` managed-сборок, `tests/public_api.rs` (compat) и `tests/build_sync.rs`
+  (внешний end-to-end с httpmock); затем приложение `app/` на Iced + Luminate и mock-бэкенд по
+  `API_SPEC.md`.
 
 ## Что выяснилось по пути
 
