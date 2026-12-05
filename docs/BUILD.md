@@ -46,6 +46,13 @@ SQLX_OFFLINE=false cargo sqlx prepare --workspace   # из корня
 `SQLX_OFFLINE=false` перед `cargo sqlx prepare` работает. Метаданные коммитятся в том же
 коммите, что и миграция; существующие файлы метаданных не должны меняться содержательно.
 
+## HTTP в интеграционных тестах
+
+Библиотека в интеграционных тестах собрана без `cfg!(test)`, поэтому скачивания остаются
+HTTPS-only и запрещают loopback. Тест, которому нужен локальный mock-сервер, выставляет
+`SONATA_TEST_ALLOW_LOCAL_HTTP=1` (константа `utils::download::TEST_LOCAL_HTTP`); переменная
+разрешает HTTP только к loopback и не влияет на обычный запуск без неё.
+
 ## Живой keyring
 
 `keyring`-хранилище `refreshToken` проверяется явно помеченным тестом:

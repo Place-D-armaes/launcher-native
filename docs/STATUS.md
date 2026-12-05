@@ -28,22 +28,24 @@
 | `0eb4c8d` | `build/cleanup.rs`: strict-очистка папок только через held `Directory`, не следует по ссылкам, щадит `.sonata-*`/`.launcher-content.lock`/staged `.part`, коллизии регистра — отказ |
 | `97cdde0` | `BuildService` (`sync`/`sync_status`/`installations`/`deprovision`/`cancel_sync`/`launch_gate`), SHA-256 сверка + докачка через `Syncer`, `BuildEvent`, `BuildSync` subject, стадии `CleanupFiles`/`DownloadBuild`, bootstrap-подключение гейта |
 | `f7bd772` | rustfmt по изменениям сборок и гейта |
+| `77903e5` | `LaunchIdentity`/`ServerTarget`: тикет в `SecretString`, expiry, авто-вход; `launch_with`, проверки тикета до резервирования и перед spawn; `${quickPlayMultiplayer}` для современных манифестов, `--server/--port` для 1.7.10; compat-тест «default identity = прежний `launch(id)`» |
+| `a543c93` | `BuildService::provision`/`launch` без user-инстансов: владение `slugify(build key)`, `DirConflict`, `RequirementChanged`, `ON DELETE RESTRICT → DbError::ForeignKey` (включая SQLite 1811), внешние `tests/build_sync.rs` и расширенный `tests/public_api.rs` |
 
 ## Текущее состояние ворот
 
-891 lib-тест (6 `#[ignore]`) + 2 + 1 + 5 интеграционных + 38 doctests, 0 падений.
+908 lib-тестов (6 `#[ignore]`) + 2 (bin) + 2 `build_sync` + 1 `cli_bootstrap` + 10 `public_api` + 38 doctests, 0 падений.
 Известные шумы, не наши: предупреждение `unused import: ffi::OsStr` в
 `core/src/utils/files/placement.rs` (вендоренный бейслайн) и 2–3 флэка в
 `utils::files::concurrency_observation` (падают и на чистом checkout).
 
 ## В работе
 
-- Шаг §G 8 закрыт: гейт, strict-очистка, сверка/докачка и проводка `BuildService` в `GlobalState`
-  закоммичены; `builds()` доступен хосту, `Config::manifest_verification = None` даёт `VerifierRefused`.
-- Далее: §G 9 `LaunchIdentity`, `launch_with`, серверные аргументы/`quickPlayMultiplayer` и проверки
-  тикета; §G 10 `provision` managed-сборок, `tests/public_api.rs` (compat) и `tests/build_sync.rs`
-  (внешний end-to-end с httpmock); затем приложение `app/` на Iced + Luminate и mock-бэкенд по
-  `API_SPEC.md`.
+- Шаги §G 8–10 закрыты: сборка, гейт, `LaunchIdentity`, `provision` и внешний контракт проверены.
+  `provision` создаёт инстанс и привязку, но не запускает сетевой `install`: хост устанавливает
+  игровую обвязку через `instances().install(id)`, затем зовёт `sync`; так половина установки
+  не выглядит как готовая сборка.
+- Следующее: приложение `app/` на Iced 0.14 + Luminate (логин/2FA, новости, серверы, RAM, прогресс
+  установки, запуск) и mock-бэкенд по `API_SPEC.md`; затем реальный API-адаптер проекта.
 
 ## Что выяснилось по пути
 
