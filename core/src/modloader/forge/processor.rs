@@ -265,6 +265,13 @@ async fn run_with_log_limit(
     };
     let pins: Vec<_> = std::iter::once(&pin).chain(java_pin.iter()).collect();
     crate::utils::process_pin::prepare_spawn(std::path::Path::new(&command.java), &pins)?;
+    tracing::info!(
+        java = %command.java.display(),
+        main_class = %command.main_class,
+        cwd = %cwd.path().display(),
+        classpath_entries = command.classpath.len(),
+        "launching modloader processor"
+    );
     let mut process = std::process::Command::new(dunce::simplified(&command.java));
     confine_environment(&mut process, temporary.path());
     process
@@ -448,6 +455,13 @@ async fn run_child(
                     .as_ref()
                     .map(|reader| format_tail_preview(reader.last_lines()))
                     .unwrap_or_default();
+                tracing::error!(
+                    %status,
+                    elapsed_secs = started.elapsed().as_secs_f64(),
+                    log = %log_path.display(),
+                    %preview,
+                    "modloader processor exited with non-zero status"
+                );
                 return Err(ModloaderError::Processor(if preview.is_empty() {
                     format!("{status}; log {}", log_path.display())
                 } else {
@@ -455,6 +469,11 @@ async fn run_child(
                 }));
             }
 
+            tracing::info!(
+                main_class = %command.main_class,
+                elapsed_secs = started.elapsed().as_secs_f64(),
+                "modloader processor completed"
+            );
             break;
         }
 

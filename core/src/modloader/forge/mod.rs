@@ -231,6 +231,13 @@ async fn finalize_impl<'a>(
         context.cancel,
     )
     .await?;
+    tracing::info!(
+        java_version = %java.version,
+        java_exec = %java.exec_path,
+        java_source = ?java.source,
+        processor_count = request.prepared.profile.processors.len(),
+        "selected Java runtime for modloader processors"
+    );
 
     let stage_start_point = Instant::now();
     context
