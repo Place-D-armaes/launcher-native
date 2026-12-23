@@ -587,6 +587,14 @@ impl BuildService {
             .manifest(build)
             .await
             .map_err(|error| BuildError::Sync(error.to_string()))?;
+        if manifest.build != *build {
+            return Err(BuildError::Invalid {
+                reason: format!(
+                    "manifest build key {} does not match requested build {}",
+                    manifest.build, build
+                ),
+            });
+        }
         let manifest = match self.verifier.verify(&manifest).await {
             Ok(verified) => verified.manifest().clone(),
             Err(VerifyError::NotConfigured) => return Err(BuildError::VerifierNotConfigured),
