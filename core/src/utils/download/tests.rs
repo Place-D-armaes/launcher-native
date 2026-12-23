@@ -437,3 +437,33 @@ fn generated_temp_names_are_recognized_as_partial() {
     let other = temp_path(Path::new("/tmp/libs"), OsStr::new("logging-0.1.5.jar"));
     assert_ne!(path, other);
 }
+
+#[async_std::test]
+async fn explicit_https_only_toggle_controls_plain_http_downloads() {
+    let server = MockServer::start_async().await;
+    let body = b"http build payload";
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/mod.jar");
+            then.status(200).body(body);
+        })
+        .await;
+
+    let fx = Fixture::new();
+    let refused = fx
+        .download(server.url("/mod.jar"), sha1_hex(body))
+        .with_https_only(true)
+        .download_with_checksum()
+        .await;
+    assert!(matches!(
+        refused,
+        Err(DownloadError::UnsupportedScheme { .. })
+    ));
+
+    let allowed = fx
+        .download(server.url("/mod.jar"), sha1_hex(body))
+        .with_https_only(false)
+        .download_with_checksum()
+        .await;
+    assert!(allowed.is_ok());
+}

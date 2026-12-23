@@ -143,6 +143,7 @@ pub struct Download<T: Downloadable> {
     destination: Destination,
     object: T,
     buffers_pool: Arc<BufferPool>,
+    https_only: bool,
 }
 
 /// Digest an object declares for the bytes it names. Every existing
@@ -185,7 +186,13 @@ impl<T: Downloadable + Send + Sync + 'static> Download<T> {
             destination,
             object,
             buffers_pool,
+            https_only: https_only(),
         }
+    }
+
+    pub(crate) fn with_https_only(mut self, https_only: bool) -> Self {
+        self.https_only = https_only;
+        self
     }
 
     pub async fn download_with_checksum(self) -> Result<T> {
@@ -194,10 +201,12 @@ impl<T: Downloadable + Send + Sync + 'static> Download<T> {
 
     pub(crate) async fn download_with_cancellation(self, cancel: &Cancellation) -> Result<T> {
         cancel.check()?;
+        let https_only = self.https_only;
         let Self {
             destination,
             object,
             buffers_pool,
+            ..
         } = self;
         let final_path = destination.path();
         let save_dir = final_path
@@ -222,7 +231,15 @@ impl<T: Downloadable + Send + Sync + 'static> Download<T> {
             path: final_path.clone(),
             source,
         })?;
-        Self::fetch_to(&object, &buffers_pool, &temporary.path, &mut output, cancel).await?;
+        Self::fetch_to(
+            &object,
+            &buffers_pool,
+            &temporary.path,
+            &mut output,
+            https_only,
+            cancel,
+        )
+        .await?;
         drop(output);
         cancel.check()?;
         let cancel = cancel.clone();
@@ -246,11 +263,12 @@ impl<T: Downloadable + Send + Sync + 'static> Download<T> {
         buffers_pool: &BufferPool,
         temp_path: &Path,
         file: &mut File,
+        https_only: bool,
         cancel: &Cancellation,
     ) -> Result<()> {
         const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
         let (mut response, url) =
-            stream::response(object.get_url(), https_only(), None, cancel).await?;
+            stream::response(object.get_url(), https_only, None, cancel).await?;
         tracing::debug!(name = %object.get_name(), url = %http::diagnostic_url(url.as_str()), "downloading");
 
         let length = object

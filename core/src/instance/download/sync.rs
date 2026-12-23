@@ -91,6 +91,7 @@ impl<T> SyncOutcome<T> {
 pub struct Syncer {
     concurrency: usize,
     buffers: Arc<BufferPool>,
+    https_only: bool,
 }
 
 impl Default for Syncer {
@@ -105,7 +106,13 @@ impl Syncer {
         Ok(Self {
             concurrency,
             buffers: Arc::new(BufferPool::new(concurrency, buffer_size)?),
+            https_only: crate::utils::download::https_only(),
         })
+    }
+
+    pub(crate) fn with_https_only(mut self, https_only: bool) -> Self {
+        self.https_only = https_only;
+        self
     }
 
     pub async fn run<T, F>(
@@ -278,7 +285,8 @@ impl Syncer {
         T: Downloadable + Clone + Send + Sync + 'static,
     {
         let fallback = item.clone();
-        let download = Download::to(save_path, item, Arc::clone(&self.buffers));
+        let download = Download::to(save_path, item, Arc::clone(&self.buffers))
+            .with_https_only(self.https_only);
 
         task::spawn(async move {
             if !delay.is_zero() {
