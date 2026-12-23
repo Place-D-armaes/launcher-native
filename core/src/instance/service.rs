@@ -633,8 +633,9 @@ impl InstanceService {
                     );
                 }
             }
-            let (child, natives) = resolved::spawn(command)?;
-            reservation.commit_with_natives(child, natives);
+            let (child, natives) = resolved::spawn(command, identity.access_secret().is_some())?;
+            let secrets = identity.access_secret().cloned().into_iter().collect();
+            reservation.commit_with_natives_and_secrets(child, natives, secrets);
 
             Ok(())
         }

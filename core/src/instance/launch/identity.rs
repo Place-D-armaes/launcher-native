@@ -146,6 +146,10 @@ impl LaunchIdentity {
         self.uuid
     }
 
+    pub(crate) fn access_secret(&self) -> Option<&SecretString> {
+        self.access.as_ref()
+    }
+
     pub fn server(&self) -> Option<&ServerTarget> {
         self.server.as_ref()
     }

@@ -478,6 +478,7 @@ fn is_valid_logging_arg(arg: &str) -> bool {
 
 pub(crate) fn spawn(
     mut command: LaunchCommand,
+    capture_output: bool,
 ) -> Result<(async_std::process::Child, NativeDirectory)> {
     let pins: Vec<_> = command.runtime_pins.iter().collect();
     crate::utils::process_pin::prepare_spawn(&command.java, &pins).map_err(LaunchError::Spawn)?;
@@ -499,11 +500,16 @@ pub(crate) fn spawn(
     ] {
         process.env_remove(var);
     }
-    let spawned = process
+    process
         .current_dir(command.game_dir)
         .args(command.args)
-        .stdin(async_std::process::Stdio::null())
-        .spawn();
+        .stdin(async_std::process::Stdio::null());
+    if capture_output {
+        process
+            .stdout(async_std::process::Stdio::piped())
+            .stderr(async_std::process::Stdio::piped());
+    }
+    let spawned = process.spawn();
     let child = match spawned {
         Ok(child) => child,
         Err(error) => {
@@ -588,7 +594,7 @@ mod forge_ignore_tests {
             for resource in [&libraries, &java] {
                 command.retain_runtime(ProcessPin::create(resource).unwrap());
             }
-            let (mut child, natives) = spawn(command).unwrap();
+            let (mut child, natives) = spawn(command, false).unwrap();
             for resource in [&libraries, &java] {
                 assert!(!allows_cleanup(resource).unwrap());
                 let pin = std::fs::read_dir(resource.join(".sonata-processes"))
@@ -625,7 +631,7 @@ mod forge_ignore_tests {
         for resource in &resources {
             command.retain_runtime(ProcessPin::create(resource).unwrap());
         }
-        assert!(spawn(command).is_err());
+        assert!(spawn(command, false).is_err());
         for resource in &resources {
             assert!(allows_cleanup(resource).unwrap());
         }

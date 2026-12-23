@@ -7,6 +7,7 @@ use std::{
 
 use async_std::{
     channel::{self, Receiver, Sender},
+    io::{BufReader, ReadExt},
     process::Child,
     task,
 };
@@ -16,7 +17,7 @@ use crate::{
     bus::EventBus,
     instance::{
         error::{InstanceError, Result},
-        event::InstanceEvent,
+        event::{InstanceEvent, ProcessStream},
         launch::natives::NativeDirectory,
         model::InstanceId,
     },
@@ -134,17 +135,33 @@ pub(crate) struct Reservation {
 
 impl Reservation {
     pub fn commit(self, child: Child) {
-        self.commit_process(child, None);
+        self.commit_process(child, None, Vec::new());
     }
 
     pub(crate) fn commit_with_natives(self, child: Child, natives: NativeDirectory) {
-        self.commit_process(child, Some(natives));
+        self.commit_process(child, Some(natives), Vec::new());
     }
 
-    fn commit_process(mut self, child: Child, natives: Option<NativeDirectory>) {
+    pub(crate) fn commit_with_natives_and_secrets(
+        self,
+        child: Child,
+        natives: NativeDirectory,
+        secrets: Vec<crate::utils::secret::SecretString>,
+    ) {
+        self.commit_process(child, Some(natives), secrets);
+    }
+
+    fn commit_process(
+        mut self,
+        mut child: Child,
+        natives: Option<NativeDirectory>,
+        secrets: Vec<crate::utils::secret::SecretString>,
+    ) {
         let owner = self.owner.take().expect("a reservation commits once");
         let id = self.id;
         let pid = child.id();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
         let (tx, rx) = channel::bounded(1);
 
         if let Some(entry) = owner.inner.lock().unwrap().get_mut(&id) {
@@ -159,7 +176,9 @@ impl Reservation {
         self.ticket
             .take()
             .expect("admitted game preparation")
-            .spawn(watch(owner, id, child, rx, natives));
+            .spawn(watch(
+                owner, id, child, rx, natives, stdout, stderr, secrets,
+            ));
     }
 }
 
@@ -183,7 +202,29 @@ async fn watch(
     mut child: Child,
     kill: Receiver<()>,
     natives: Option<NativeDirectory>,
+    stdout: Option<async_std::process::ChildStdout>,
+    stderr: Option<async_std::process::ChildStderr>,
+    secrets: Vec<crate::utils::secret::SecretString>,
 ) {
+    let secrets = Arc::new(secrets);
+    let stdout_reader = stdout.map(|reader| {
+        task::spawn(read_output(
+            reader,
+            owner.clone(),
+            id,
+            ProcessStream::Stdout,
+            Arc::clone(&secrets),
+        ))
+    });
+    let stderr_reader = stderr.map(|reader| {
+        task::spawn(read_output(
+            reader,
+            owner.clone(),
+            id,
+            ProcessStream::Stderr,
+            Arc::clone(&secrets),
+        ))
+    });
     let wake = {
         let exited = child.status();
         let killed = async {
@@ -212,6 +253,16 @@ async fn watch(
         }
     };
 
+    for reader in [stdout_reader, stderr_reader].into_iter().flatten() {
+        let mut reader = reader;
+        if async_std::future::timeout(std::time::Duration::from_secs(2), &mut reader)
+            .await
+            .is_err()
+        {
+            let _ = reader.cancel().await;
+        }
+    }
+
     if let Some(natives) = natives {
         let exited = status.is_ok();
         task::spawn_blocking(move || natives.finish(exited)).await;
@@ -230,6 +281,87 @@ async fn watch(
 
     owner.remove(&id);
     owner.bus.publish(InstanceEvent::Exited { id, code });
+}
+
+const MAX_OUTPUT_LINE_BYTES: usize = 4096;
+const OUTPUT_TRUNCATION_MARKER: &str = " …[строка обрезана]";
+
+async fn read_output<R>(
+    reader: R,
+    owner: RunningInstances,
+    id: InstanceId,
+    stream: ProcessStream,
+    secrets: Arc<Vec<crate::utils::secret::SecretString>>,
+) where
+    R: async_std::io::Read + Unpin + Send + 'static,
+{
+    let mut reader = BufReader::new(reader);
+    let mut chunk = [0u8; 1024];
+    let mut line = Vec::with_capacity(MAX_OUTPUT_LINE_BYTES);
+    let mut truncated = false;
+    loop {
+        let read = match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        for &byte in &chunk[..read] {
+            if byte == b'\n' {
+                publish_output(&owner, id, stream, &line, truncated, &secrets);
+                line.clear();
+                truncated = false;
+            } else if line.len() < MAX_OUTPUT_LINE_BYTES {
+                line.push(byte);
+            } else {
+                truncated = true;
+            }
+        }
+    }
+    if !line.is_empty() || truncated {
+        publish_output(&owner, id, stream, &line, truncated, &secrets);
+    }
+}
+
+fn publish_output(
+    owner: &RunningInstances,
+    id: InstanceId,
+    stream: ProcessStream,
+    bytes: &[u8],
+    truncated: bool,
+    secrets: &[crate::utils::secret::SecretString],
+) {
+    let mut line = String::from_utf8_lossy(bytes)
+        .trim_end_matches('\r')
+        .to_owned();
+    line.retain(|character| !character.is_control() || character == '\t');
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        let value = secret.expose();
+        line = line.replace(value, "<redacted>");
+        if truncated && value.len() > 1 {
+            // A clipped line could end with a prefix of the ticket. Drop a
+            // ticket-sized suffix in O(n) rather than searching every prefix.
+            let target = line.len().saturating_sub(value.len() - 1);
+            let boundary = (0..=target)
+                .rev()
+                .find(|index| line.is_char_boundary(*index))
+                .unwrap_or(0);
+            line.truncate(boundary);
+        }
+    }
+    if truncated {
+        line.push_str(OUTPUT_TRUNCATION_MARKER);
+    }
+    if line.len() > MAX_OUTPUT_LINE_BYTES {
+        let content_limit = MAX_OUTPUT_LINE_BYTES - OUTPUT_TRUNCATION_MARKER.len();
+        let boundary = (0..=content_limit)
+            .rev()
+            .find(|index| line.is_char_boundary(*index))
+            .unwrap_or(0);
+        line.truncate(boundary);
+        line.push_str(OUTPUT_TRUNCATION_MARKER);
+    }
+    owner
+        .bus
+        .publish(InstanceEvent::Output { id, stream, line });
 }
 
 #[cfg(test)]
