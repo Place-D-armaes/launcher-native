@@ -22,7 +22,7 @@ use crate::{
     account::{
         error::{AccountError, AccountResult},
         event::{AccountEvent, AccountEventKind},
-        model::{AccessGrant, AccountId, AccountProfile, SessionKind, SessionState},
+        model::{AccessGrant, AccountId, AccountProfile, BanStatus, SessionKind, SessionState},
         provider::{IdentityProvider, ProviderError},
         registry::AccountRegistry,
         storage::DbAccountStore,
@@ -61,6 +61,14 @@ struct Renewal {
     profile: AccountProfile,
     grant: AccessGrant,
     refresh: Option<SecretString>,
+}
+
+enum RefreshAnswer {
+    Authenticated(Renewal),
+    Blocked {
+        profile: AccountProfile,
+        refresh: Option<SecretString>,
+    },
 }
 
 #[derive(Clone)]
@@ -168,7 +176,12 @@ impl RefreshCoordinator {
 
         loop {
             let error = match self.attempt(&provider, &refresh).await {
-                Ok(renewal) => return self.apply(account, renewal).await,
+                Ok(RefreshAnswer::Authenticated(renewal)) => {
+                    return self.apply(account, renewal).await
+                }
+                Ok(RefreshAnswer::Blocked { profile, refresh }) => {
+                    return self.apply_blocked(account, profile, refresh).await
+                }
                 Err(error) => error,
             };
 
@@ -207,8 +220,22 @@ impl RefreshCoordinator {
         &self,
         provider: &Arc<dyn IdentityProvider>,
         refresh: &SecretString,
-    ) -> Result<Renewal, ProviderError> {
+    ) -> Result<RefreshAnswer, ProviderError> {
         let update = provider.refresh(refresh).await?;
+
+        if update.kind == SessionKind::Blocked {
+            if let Some(held) = self.registry.profile() {
+                if held.external_ref != update.profile.external_ref {
+                    return Err(ProviderError::Transport(
+                        "the identity provider answered for another account".into(),
+                    ));
+                }
+            }
+            return Ok(RefreshAnswer::Blocked {
+                profile: update.profile,
+                refresh: update.refresh,
+            });
+        }
 
         if update.kind != SessionKind::Authenticated {
             return Err(ProviderError::Transport(
@@ -239,10 +266,63 @@ impl RefreshCoordinator {
             }
         }
 
-        Ok(Renewal {
+        Ok(RefreshAnswer::Authenticated(Renewal {
             profile: update.profile,
             grant: AccessGrant { token, expires_at },
             refresh: update.refresh,
+        }))
+    }
+
+    /// Commits a provider reported account block and refuses the access request.
+    async fn apply_blocked(
+        &self,
+        account: AccountId,
+        mut profile: AccountProfile,
+        refresh: Option<SecretString>,
+    ) -> AccountResult<AccessGrant> {
+        let _session = self.gate.lock().await;
+        let state = self.registry.state();
+        if self.registry.account() != Some(account)
+            || !matches!(
+                state.kind(),
+                SessionKind::Authenticated | SessionKind::Expired
+            )
+        {
+            return Err(AccountError::AccountMismatch {
+                expected: account,
+                found: self.registry.account(),
+            });
+        }
+
+        profile.id = account;
+        if matches!(&profile.ban, BanStatus::NotBanned) {
+            profile.ban = BanStatus::Banned { reason: None };
+        }
+        let reason = profile.ban.clone();
+        self.registry.set_profile(&profile);
+        self.registry.clear_access();
+        self.registry.set_state(SessionState::Blocked {
+            account,
+            reason: reason.clone(),
+        });
+        self.bus.publish(AccountEvent::Blocked {
+            account,
+            reason: reason.clone(),
+        });
+
+        self.store
+            .upsert_profile(&profile, SessionKind::Blocked, None, refresh.is_some())
+            .await?;
+        if let Some(rotated) = refresh.as_ref() {
+            // A failed vault rotation keeps the previous credential, while the
+            // in-memory and database states continue to refuse access.
+            self.store_credential(account, rotated).await?;
+        }
+
+        Err(AccountError::Transition {
+            from: SessionKind::Blocked,
+            to: SessionKind::Authenticated,
+            reason: "a blocked account has no access token",
         })
     }
 
