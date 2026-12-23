@@ -16,7 +16,10 @@
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
 };
 
 use async_trait::async_trait;
@@ -93,6 +96,8 @@ pub struct BuildService {
     /// The revision the last `sync_status`/`sync` saw. The gate compares it with
     /// the revision the database recorded and never reaches the network itself.
     observed: Arc<Mutex<HashMap<InstanceId, BuildRevision>>>,
+    /// Host opt-in permitting plain HTTP build file downloads instead of HTTPS.
+    allow_http: Arc<AtomicBool>,
     /// Set once by bootstrap. `provision` and `deprovision` are the only paths
     /// that need instance creation and removal; a sync does not.
     instances: OnceLock<Arc<InstanceService>>,
@@ -118,8 +123,19 @@ impl BuildService {
             jobs: InstallJobs::default(),
             bus,
             observed: Arc::new(Mutex::new(HashMap::new())),
+            allow_http: Arc::new(AtomicBool::new(false)),
             instances: OnceLock::new(),
         }
+    }
+
+    /// Enables or disables plain HTTP for build file downloads during `sync`.
+    /// Defaults to `false` (HTTPS only unless `SONATA_TEST_ALLOW_LOCAL_HTTP=1`).
+    pub fn set_allow_http(&self, allow: bool) {
+        self.allow_http.store(allow, Ordering::Release);
+    }
+
+    pub fn allow_http(&self) -> bool {
+        self.allow_http.load(Ordering::Acquire)
     }
 
     /// Bootstrap hands the instance service over after both are constructed:
@@ -377,13 +393,14 @@ impl BuildService {
         op: &crate::data::registry::operation::handle::OperationHandle,
         cancel: &Cancellation,
     ) -> BuildResult<SyncReport> {
+        let manifest_started = std::time::Instant::now();
         op.start_stage_indeterminable(OperationStage::FetchManifest);
         let manifest = self.fetch(provider, &installation.build).await?;
         op.complete_stage(
             crate::data::registry::operation::message::stage::StageResult {
                 status: Outcome::Completed,
                 stage: OperationStage::FetchManifest,
-                duration_secs: 0.0,
+                duration_secs: manifest_started.elapsed().as_secs_f64(),
                 error: None,
             },
         );
@@ -434,7 +451,12 @@ impl BuildService {
                 .iter()
                 .map(|incomplete| DownloadTarget::new(incomplete.file()))
                 .collect();
+            let https_only =
+                !self.allow_http.load(Ordering::Acquire) && crate::utils::download::https_only();
+            op.start_stage_determinable(OperationStage::DownloadBuild);
+            let download_started = std::time::Instant::now();
             Syncer::default()
+                .with_https_only(https_only)
                 .run_with_cancellation(
                     targets,
                     |target| Destination::Within(client.clone(), target.relative().to_path_buf()),
@@ -445,6 +467,14 @@ impl BuildService {
                 )
                 .await
                 .map_err(download_error)?;
+            op.complete_stage(
+                crate::data::registry::operation::message::stage::StageResult {
+                    status: Outcome::Completed,
+                    stage: OperationStage::DownloadBuild,
+                    duration_secs: download_started.elapsed().as_secs_f64(),
+                    error: None,
+                },
+            );
 
             // The transfer layer checked each digest on its own; this pass proves
             // the directory as a whole, so a file moved or swapped between the
@@ -464,6 +494,8 @@ impl BuildService {
                 )));
             }
             verified = after.verified;
+        } else {
+            op.skip_stage(OperationStage::DownloadBuild, None);
         }
 
         cancel
