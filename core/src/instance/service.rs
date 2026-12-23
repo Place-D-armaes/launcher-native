@@ -338,6 +338,21 @@ impl InstanceService {
         let result = instance::init::install::execute(&request, &context).await;
         let result = match result {
             Ok(profile) => {
+                let instance_root = self.paths.instances().join(&rec.dir);
+                if let Err(error) = crate::data::ownership::ensure_instance_directory(
+                    self.db.layout_lease.as_deref(),
+                    &instance_root,
+                ) {
+                    tracing::error!(
+                        instance = %rec.id,
+                        dir = %instance_root.display(),
+                        %error,
+                        "failed ensuring client instance directory after installation"
+                    );
+                    op.finish(Outcome::Failed);
+                    java_use.finish(true);
+                    return Err(InstanceError::Io(error));
+                }
                 if let Err(error) = self.auto_select_runtime(&rec, &profile.java, true).await {
                     tracing::warn!(instance = %rec.id, %error, "Java auto-selection after installation failed");
                 }
