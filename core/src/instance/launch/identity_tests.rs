@@ -257,3 +257,63 @@ async fn a_modern_manifest_resolves_quick_play_to_the_server_or_to_empty() {
         .expect("the manifest's game argument");
     assert_eq!(command.args[index + 1], "mc.example.com:25565");
 }
+
+#[async_std::test]
+async fn a_prism_quick_play_trait_manifest_passes_quick_play_multiplayer() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = LauncherPaths::resolve(&crate::Config {
+        root_override: Some(temp.path().into()),
+        ..crate::Config::init()
+    })
+    .await
+    .unwrap();
+    let rec = record("26.3");
+    let manifest = json!({
+        "assetIndex": {"id": "34"},
+        "mainClass": "net.minecraft.client.main.Main",
+        "compatibleJavaMajors": [17],
+        "+traits": [
+            "XR:Initial",
+            "feature:is_quick_play_multiplayer"
+        ],
+        "arguments": {
+            "game": ["--username", "${auth_player_name}"],
+            "jvm": []
+        }
+    });
+    let identity = LaunchIdentity::ticket(
+        "Melicta",
+        Uuid::new_v4(),
+        SecretString::new("ticket"),
+        Duration::from_secs(120),
+        Some(
+            ServerTarget::new("95.31.3.201", 25565)
+                .unwrap()
+                .with_name("Ванилла"),
+        ),
+    );
+    let command = prepare(
+        &rec,
+        &settings(),
+        &java(),
+        &paths,
+        crate::instance::init::model::InstalledProfile {
+            format_version: 1,
+            minecraft: rec.version.clone(),
+            loader: LoaderSpec::vanilla(),
+            manifest,
+            java: crate::java::policy::JavaPolicy {
+                majors: vec![17],
+                allow_newer: false,
+            },
+            libraries_root: std::path::PathBuf::new(),
+            artifacts: Vec::new(),
+            metadata: Vec::new(),
+        },
+        &identity,
+    )
+    .await
+    .unwrap();
+    let tail = &command.args[command.args.len() - 2..];
+    assert_eq!(tail, ["--quickPlayMultiplayer", "95.31.3.201:25565"]);
+}

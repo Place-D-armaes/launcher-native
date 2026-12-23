@@ -27,6 +27,7 @@ use crate::{
 pub struct ServerTarget {
     host: String,
     port: u16,
+    name: Option<String>,
 }
 
 impl ServerTarget {
@@ -41,7 +42,21 @@ impl ServerTarget {
         {
             return Err(LaunchError::Server(host));
         }
-        Ok(Self { host, port })
+        Ok(Self {
+            host,
+            port,
+            name: None,
+        })
+    }
+
+    /// Attaches a display name used when registering the server in `servers.dat`.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        let trimmed = name.trim();
+        if !trimmed.is_empty() && !trimmed.chars().any(char::is_control) {
+            self.name = Some(trimmed.to_owned());
+        }
+        self
     }
 
     pub fn host(&self) -> &str {
@@ -50,6 +65,10 @@ impl ServerTarget {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     /// `host:port`, with brackets around an IPv6 literal.

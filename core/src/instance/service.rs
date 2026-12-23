@@ -618,6 +618,21 @@ impl InstanceService {
             command.retain_runtime(runtime_pin.disarm());
             command.retain_runtime(java_pin);
             check_ticket(identity, Utc::now(), Some(SPAWN_MARGIN))?;
+            if let Some(server) = identity.server() {
+                if let Err(error) = crate::instance::launch::servers_dat::ensure_server_entry(
+                    &command.game_dir,
+                    server,
+                )
+                .await
+                {
+                    tracing::warn!(
+                        instance = %id,
+                        game_dir = %command.game_dir.display(),
+                        error = %error,
+                        "failed updating instance servers.dat before launch"
+                    );
+                }
+            }
             let (child, natives) = resolved::spawn(command)?;
             reservation.commit_with_natives(child, natives);
 

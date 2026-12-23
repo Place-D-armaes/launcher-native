@@ -425,12 +425,19 @@ async fn prepare_command(
 
     args.extend(arguments::flatten(&game_args, &context, &variables).map_err(LaunchError::from)?);
 
-    // A 1.7.10 manifest flattens `minecraftArguments` and has no rule-gated
-    // quick-play argument after it; the legacy client only understands the
-    // server on the command line.
-    if !modern_arguments {
-        if let Some(server) = identity.server() {
-            if !args.iter().any(|arg| arg == "--server") {
+    // Prism flattens `minecraftArguments` into `arguments.game` without a
+    // `${quickPlayMultiplayer}` slot even on versions carrying the
+    // `feature:is_quick_play_multiplayer` trait, while legacy 1.7.10 manifests
+    // lack `arguments` altogether and expect `--server <host> --port <port>`.
+    if let Some(server) = identity.server() {
+        let already_targeted = args
+            .iter()
+            .any(|arg| arg == "--quickPlayMultiplayer" || arg == "--server");
+        if !already_targeted {
+            if StartupTraits::has_trait(&profile.manifest, "feature:is_quick_play_multiplayer") {
+                args.push("--quickPlayMultiplayer".into());
+                args.push(server.address());
+            } else if !modern_arguments {
                 args.push("--server".into());
                 args.push(server.host().to_string());
                 args.push("--port".into());

@@ -31,4 +31,13 @@ impl StartupTraits {
             })
             .unwrap_or_default()
     }
+
+    pub fn has_trait(manifest: &serde_json::Value, expected: &str) -> bool {
+        ["+traits", "traits"].into_iter().any(|field| {
+            manifest
+                .get(field)
+                .and_then(|v| v.as_array())
+                .is_some_and(|traits| traits.iter().any(|t| t.as_str() == Some(expected)))
+        })
+    }
 }

@@ -11,6 +11,7 @@ mod identity_tests;
 pub(crate) mod natives;
 pub(crate) mod prepare;
 pub(crate) mod resolved;
+pub(crate) mod servers_dat;
 pub mod traits;
 
 /// How much ticket life a launch must still have immediately before spawning.
