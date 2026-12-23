@@ -120,6 +120,15 @@ impl Prepared {
         staged_runtime.open_entry_file(relative_java)?;
         prepared.executable =
             dunce::simplified(&staged_runtime.path().join(relative_java)).to_path_buf();
+        tracing::info!(
+            profile = prepared.identity.profile_name(),
+            source_runtime = %source_runtime.path().display(),
+            staged_executable = %prepared.executable.display(),
+            classpath_count = classpath.len(),
+            readable_count = readable.len(),
+            writable_count = writable.len(),
+            "prepared Windows AppContainer staging for processor"
+        );
 
         let staged_classpath = root.create_child(OsStr::new("classpath"))?;
         prepared

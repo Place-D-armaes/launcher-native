@@ -97,7 +97,7 @@ impl RawChild {
             .iter()
             .map(AsRawHandle::as_raw_handle)
             .collect::<Vec<_>>();
-        let mut attributes = Attributes::new(3)?;
+        let mut attributes = Attributes::new(2)?;
         attributes.set(
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
             list.as_ptr().cast(),
@@ -108,12 +108,11 @@ impl RawChild {
             ptr::from_ref(capabilities).cast(),
             size_of::<SECURITY_CAPABILITIES>(),
         )?;
-        let opt_out = 1u32;
-        attributes.set(
-            PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY as usize,
-            ptr::from_ref(&opt_out).cast(),
-            size_of::<u32>(),
-        )?;
+        tracing::info!(
+            program = %program_path.display(),
+            cwd = ?command.get_current_dir(),
+            "spawning processor in AppContainer (without LPAC opt-out)"
+        );
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -122,7 +121,7 @@ impl RawChild {
         startup.StartupInfo.hStdError = list[2];
         startup.lpAttributeList = attributes.pointer();
         let mut result = PROCESS_INFORMATION::default();
-        checked(unsafe {
+        if let Err(error) = checked(unsafe {
             CreateProcessW(
                 program.as_ptr(),
                 line.as_mut_ptr(),
@@ -135,7 +134,19 @@ impl RawChild {
                 &startup.StartupInfo,
                 &mut result,
             )
-        })?;
+        }) {
+            tracing::error!(
+                program = %program_path.display(),
+                %error,
+                "CreateProcessW failed for AppContainer processor"
+            );
+            return Err(error);
+        }
+        tracing::info!(
+            pid = result.dwProcessId,
+            program = %program_path.display(),
+            "spawned AppContainer processor"
+        );
         // CreateProcess returns two owned, valid handles. No fallible operation
         // occurs before this owner takes responsibility for the suspended child.
         Ok(Self {
