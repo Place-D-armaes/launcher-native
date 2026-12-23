@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["core"]
+members = ["core", "app"]
 
-# `app` joins the workspace when the launcher application crate is scaffolded.
+# `app` is the project-specific launcher UI and API adapter.
 
 # The scratch filesystem that holds `CARGO_TARGET_DIR` (see `.cargo/config.toml`)
 # is a tmpfs with limited room, and full line-based debuginfo for this
